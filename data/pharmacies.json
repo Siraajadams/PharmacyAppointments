@@ -23,7 +23,7 @@
     "province": "Western Cape",
     "postal_code": "7140",
     "phone": "0218561388",
-    "latitude": -34.14610,
+    "latitude": -34.1461,
     "longitude": 18.85672,
     "services": [],
     "active": false
@@ -94,7 +94,7 @@
     "postal_code": "7140",
     "phone": "0218532088",
     "latitude": -34.100619,
-    "longitude": 18.830990,
+    "longitude": 18.83099,
     "services": [],
     "active": false
   },
@@ -177,8 +177,8 @@
     "province": "Western Cape",
     "postal_code": "7784",
     "phone": "0213610159",
-    "latitude": null,
-    "longitude": null,
+    "latitude": -34.027606,
+    "longitude": 18.66575,
     "services": [],
     "active": false
   },
@@ -218,7 +218,7 @@
     "city": "Cape Town",
     "province": "Western Cape",
     "postal_code": "7708",
-    "phone": null,
+    "phone": "0216720561",
     "latitude": null,
     "longitude": null,
     "services": [],
@@ -236,7 +236,10 @@
     "latitude": -34.115924,
     "longitude": 18.829461,
     "services": [
-      "family_planning"
+      "family_planning",
+      "immunisations",
+      "hiv_prep_pep",
+      "hpv_screening"
     ],
     "active": true
   },
