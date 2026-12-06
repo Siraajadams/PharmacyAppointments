@@ -12,7 +12,7 @@ export const revalidate = 0;
 // VERSION: 2.0.0
 // ==========================================
 
-const SEARCH_RADIUS_KM = 5;
+const SEARCH_RADIUS_KM = 7;
 const EARTH_RADIUS_KM = 6371;
 
 const VALID_SERVICES = [
