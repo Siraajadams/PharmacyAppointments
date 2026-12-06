@@ -451,7 +451,7 @@ async function geocodePostalCode(
 }
 
 // ==========================================
-// POST: SEARCH PHARMACIES WITHIN 5 KM
+// POST: SEARCH PHARMACIES WITHIN 7 KM
 // ==========================================
 
 export async function POST(
