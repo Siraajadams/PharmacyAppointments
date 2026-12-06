@@ -105,6 +105,7 @@ function AdminPortal({
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [message, setMessage] = useState("");
 
   const [pharmacies, setPharmacies] = useState<Pharmacy[]>([]);
