@@ -220,6 +220,7 @@ function AdminPortal({
       if (error) throw new Error(error.message);
 
       setPassword("");
+      setShowPassword(false);
     } catch (error) {
       setMessage(
         error instanceof Error
@@ -410,19 +411,44 @@ function AdminPortal({
           <input
             style={styles.input}
             type="email"
+            autoComplete="username"
             required
             value={email}
             onChange={e => setEmail(e.target.value)}
           />
 
-          <label>Password</label>
-          <input
-            style={styles.input}
-            type="password"
-            required
-            value={password}
-            onChange={e => setPassword(e.target.value)}
-          />
+          <label htmlFor="admin-password">Password</label>
+          <div style={{ position: "relative" }}>
+            <input
+              id="admin-password"
+              style={{ ...styles.input, paddingRight: 80 }}
+              type={showPassword ? "text" : "password"}
+              required
+              autoComplete="current-password"
+              value={password}
+              onChange={e => setPassword(e.target.value)}
+              placeholder="Enter your password"
+            />
+            <button
+              type="button"
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              aria-pressed={showPassword}
+              onClick={() => setShowPassword(previous => !previous)}
+              style={{
+                position: "absolute",
+                right: 12,
+                top: "50%",
+                transform: "translateY(-50%)",
+                background: "transparent",
+                border: "none",
+                color: "#14675e",
+                cursor: "pointer",
+                fontWeight: 600,
+              }}
+            >
+              {showPassword ? "Hide" : "Show"}
+            </button>
+          </div>
 
           <button style={styles.primary} disabled={saving}>
             {saving ? "Signing in..." : "Login"}
