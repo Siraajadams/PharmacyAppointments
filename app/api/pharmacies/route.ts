@@ -1,13 +1,15 @@
 
 import { NextRequest, NextResponse } from "next/server";
-import pharmacyDirectory from "../../../data/pharmacies.json";
+import { createClient } from "@supabase/supabase-js";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 // ==========================================
 // PHARMACYAPPOINTMENTS SOUTH AFRICA
 // API: /api/pharmacies
+// VERSION: 2.0.0
 // ==========================================
 
 const SEARCH_RADIUS_KM = 5;
@@ -39,6 +41,7 @@ type Pharmacy = {
   longitude: number | null;
   services: string[];
   active: boolean;
+  services_verified: boolean;
 };
 
 type SearchablePharmacy = Pharmacy & {
@@ -72,10 +75,79 @@ type GoogleResponse = {
 };
 
 // ==========================================
-// LOAD STATIC PHARMACY DIRECTORY
+// LOAD LIVE SUPABASE PHARMACY DIRECTORY
 // ==========================================
 
-const pharmacies: Pharmacy[] = pharmacyDirectory;
+function getSupabase() {
+  const url =
+    process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+
+  const key =
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
+
+  if (!url || !key) {
+    throw new SearchError(
+      "Supabase environment variables are missing.",
+      503
+    );
+  }
+
+  return createClient(url, key, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+    global: {
+      fetch: (input, init) =>
+        fetch(input, {
+          ...init,
+          cache: "no-store",
+        }),
+    },
+  });
+}
+
+async function loadPharmacies(): Promise<Pharmacy[]> {
+  const supabase = getSupabase();
+
+  const pharmacies: Pharmacy[] = [];
+
+  const pageSize = 500;
+
+  for (let start = 0; ; start += pageSize) {
+    const { data, error } = await supabase
+      .from("pa_pharmacies")
+      .select(
+        "id,name,address,suburb,city,province,postal_code,phone,latitude,longitude,services,active,services_verified"
+      )
+      .eq("active", true)
+      .eq("services_verified", true)
+      .order("id")
+      .range(start, start + pageSize - 1);
+
+    if (error) {
+      console.error(
+        "Supabase directory error:",
+        error.code,
+        error.message
+      );
+
+      throw new SearchError(
+        "Unable to load the pharmacy database.",
+        503
+      );
+    }
+
+    const rows = (data || []) as Pharmacy[];
+
+    pharmacies.push(...rows);
+
+    if (rows.length < pageSize) break;
+  }
+
+  return pharmacies;
+}
 
 // ==========================================
 // API ERROR CLASS
@@ -150,6 +222,7 @@ function isSearchable(
 ): pharmacy is SearchablePharmacy {
   return (
     pharmacy.active === true &&
+    pharmacy.services_verified === true &&
     typeof pharmacy.name === "string" &&
     pharmacy.name.trim().length > 0 &&
     typeof pharmacy.address === "string" &&
@@ -259,7 +332,9 @@ async function geocodePostalCode(
     );
   }
 
-  // Handle Google Maps response statuses
+  // ==========================================
+  // HANDLE GOOGLE MAPS RESPONSE STATUSES
+  // ==========================================
 
   if (data.status === "ZERO_RESULTS") {
     throw new SearchError(
@@ -305,7 +380,9 @@ async function geocodePostalCode(
     ? data.results
     : [];
 
-  // Only accept confirmed South African postal codes
+  // ==========================================
+  // ACCEPT CONFIRMED SOUTH AFRICAN POSTAL CODES
+  // ==========================================
 
   const matches: Coordinates[] = [];
 
@@ -349,7 +426,9 @@ async function geocodePostalCode(
 
   const firstLocation = matches[0];
 
-  // Prevent ambiguous postal code searches
+  // ==========================================
+  // PREVENT AMBIGUOUS POSTAL CODE SEARCHES
+  // ==========================================
 
   const ambiguous = matches.some(
     (location) =>
@@ -414,7 +493,9 @@ export async function POST(
         ? input.service.trim()
         : "all";
 
-    // Validate postal code
+    // ==========================================
+    // VALIDATE POSTAL CODE
+    // ==========================================
 
     if (!/^\d{4}$/.test(postal)) {
       return errorResponse(
@@ -423,7 +504,9 @@ export async function POST(
       );
     }
 
-    // Validate healthcare service
+    // ==========================================
+    // VALIDATE HEALTHCARE SERVICE
+    // ==========================================
 
     if (!VALID_SERVICES.includes(service)) {
       return errorResponse(
@@ -432,19 +515,29 @@ export async function POST(
       );
     }
 
-    // Exclude inactive and incomplete pharmacies
+    // ==========================================
+    // FETCH LIVE SUPABASE PHARMACY DIRECTORY
+    // ==========================================
+
+    const pharmacies = await loadPharmacies();
+
+    // ==========================================
+    // EXCLUDE INACTIVE AND INCOMPLETE PHARMACIES
+    // ==========================================
 
     const availablePharmacies =
       pharmacies.filter(isSearchable);
 
     if (availablePharmacies.length === 0) {
       return errorResponse(
-        "The pharmacy directory is currently being populated. Please check again soon.",
+        "No verified pharmacies are currently visible in the public directory.",
         503
       );
     }
 
-    // Filter pharmacies by selected service
+    // ==========================================
+    // FILTER PHARMACIES BY SELECTED SERVICE
+    // ==========================================
 
     const eligiblePharmacies =
       availablePharmacies.filter(
@@ -453,12 +546,16 @@ export async function POST(
           pharmacy.services.includes(service)
       );
 
-    // Convert patient postal code into GPS coordinates
+    // ==========================================
+    // CONVERT POSTAL CODE INTO GPS COORDINATES
+    // ==========================================
 
     const patientLocation =
       await geocodePostalCode(postal);
 
-    // Calculate distance for every eligible pharmacy
+    // ==========================================
+    // CALCULATE DISTANCE FOR EVERY PHARMACY
+    // ==========================================
 
     const nearbyPharmacies = eligiblePharmacies
       .map((pharmacy) => {
@@ -479,23 +576,29 @@ export async function POST(
           postal_code:
             pharmacy.postal_code || "",
           phone: pharmacy.phone || null,
+
           services: pharmacy.services.filter(
             (item) =>
               item !== "all" &&
               VALID_SERVICES.includes(item)
           ),
+
           distance_km: distance,
         };
       })
 
-      // Exclude pharmacies outside 5 km
+      // ==========================================
+      // EXCLUDE PHARMACIES OUTSIDE 5 KM
+      // ==========================================
 
       .filter(
         (pharmacy) =>
           pharmacy.distance_km <= SEARCH_RADIUS_KM
       )
 
-      // Sort nearest pharmacy first
+      // ==========================================
+      // SORT NEAREST PHARMACY FIRST
+      // ==========================================
 
       .sort(
         (a, b) =>
@@ -503,7 +606,9 @@ export async function POST(
           a.name.localeCompare(b.name)
       )
 
-      // Format distance for patient display
+      // ==========================================
+      // FORMAT DISTANCE FOR PATIENT DISPLAY
+      // ==========================================
 
       .map((pharmacy) => ({
         ...pharmacy,
@@ -512,7 +617,9 @@ export async function POST(
         ),
       }));
 
-    // Return search results
+    // ==========================================
+    // RETURN SEARCH RESULTS
+    // ==========================================
 
     return jsonResponse({
       success: true,
@@ -522,11 +629,13 @@ export async function POST(
       total: nearbyPharmacies.length,
       pharmacies: nearbyPharmacies,
       attribution: "Google Maps",
+
       message:
         nearbyPharmacies.length > 0
           ? `${nearbyPharmacies.length} participating pharmacies found within 5 km.`
           : "No participating pharmacies found within 5 km for the selected service.",
     });
+
   } catch (error: unknown) {
     if (error instanceof SearchError) {
       return errorResponse(
@@ -551,83 +660,113 @@ export async function POST(
 // ==========================================
 
 export async function GET() {
-  const activePharmacies = pharmacies.filter(
-    (pharmacy) => pharmacy.active === true
-  );
+  try {
+    const pharmacies = await loadPharmacies();
 
-  const searchablePharmacies =
-    pharmacies.filter(isSearchable);
+    const searchablePharmacies =
+      pharmacies.filter(isSearchable);
 
-  const missingCoordinates = pharmacies.filter(
-    (pharmacy) =>
-      !validCoordinates(
-        pharmacy.latitude,
-        pharmacy.longitude
-      )
-  );
-
-  const serviceCounts = {
-    family_planning: searchablePharmacies.filter(
+    const missingCoordinates = pharmacies.filter(
       (pharmacy) =>
-        pharmacy.services.includes("family_planning")
-    ).length,
+        !validCoordinates(
+          pharmacy.latitude,
+          pharmacy.longitude
+        )
+    );
 
-    immunisations: searchablePharmacies.filter(
-      (pharmacy) =>
-        pharmacy.services.includes("immunisations")
-    ).length,
+    // ==========================================
+    // HEALTHCARE SERVICE COUNTS
+    // ==========================================
 
-    hiv_prep_pep: searchablePharmacies.filter(
-      (pharmacy) =>
-        pharmacy.services.includes("hiv_prep_pep")
-    ).length,
+    const serviceCounts = {
+      family_planning: searchablePharmacies.filter(
+        (pharmacy) =>
+          pharmacy.services.includes("family_planning")
+      ).length,
 
-    hpv_screening: searchablePharmacies.filter(
-      (pharmacy) =>
-        pharmacy.services.includes("hpv_screening")
-    ).length,
-  };
+      immunisations: searchablePharmacies.filter(
+        (pharmacy) =>
+          pharmacy.services.includes("immunisations")
+      ).length,
 
-  const mapsConfigured = Boolean(
-    process.env.GOOGLE_MAPS_API_KEY?.trim()
-  );
+      hiv_prep_pep: searchablePharmacies.filter(
+        (pharmacy) =>
+          pharmacy.services.includes("hiv_prep_pep")
+      ).length,
 
-  return jsonResponse({
-    success: true,
-    application: "PharmacyAppointments",
-    version: "1.1.0",
-    status: "online",
-    country: "South Africa",
+      hpv_screening: searchablePharmacies.filter(
+        (pharmacy) =>
+          pharmacy.services.includes("hpv_screening")
+      ).length,
+    };
 
-    search: {
-      radius_km: SEARCH_RADIUS_KM,
-      distance_method: "Haversine",
-      ready:
-        mapsConfigured &&
-        searchablePharmacies.length > 0,
-    },
+    const mapsConfigured = Boolean(
+      process.env.GOOGLE_MAPS_API_KEY?.trim()
+    );
 
-    integrations: {
-      google_maps_configured: mapsConfigured,
-      google_maps_connectivity_tested: false,
-      supabase_required: false,
-      database: "Static JSON directory",
-    },
+    // ==========================================
+    // API HEALTH CHECK RESPONSE
+    // ==========================================
 
-    directory: {
-      total_pharmacies: pharmacies.length,
-      active_pharmacies: activePharmacies.length,
-      inactive_pharmacies:
-        pharmacies.length - activePharmacies.length,
-      searchable_pharmacies:
-        searchablePharmacies.length,
-      pending_pharmacies:
-        pharmacies.length -
-        searchablePharmacies.length,
-      missing_coordinates:
-        missingCoordinates.length,
-    },
+    return jsonResponse({
+      success: true,
+      application: "PharmacyAppointments",
+      version: "2.0.0",
+      status: "online",
+      country: "South Africa",
 
-    services: serviceCounts,
-  });
+      search: {
+        radius_km: SEARCH_RADIUS_KM,
+        distance_method: "Haversine",
+        ready:
+          mapsConfigured &&
+          searchablePharmacies.length > 0,
+      },
+
+      integrations: {
+        google_maps_configured: mapsConfigured,
+        google_maps_connectivity_tested: false,
+        supabase_required: true,
+        supabase_connected: true,
+        database: "Supabase Live Directory",
+        table: "pa_pharmacies",
+      },
+
+      directory: {
+        scope: "Active verified public pharmacies",
+
+        active_verified_pharmacies:
+          pharmacies.length,
+
+        searchable_pharmacies:
+          searchablePharmacies.length,
+
+        incomplete_active_verified_pharmacies:
+          pharmacies.length -
+          searchablePharmacies.length,
+
+        missing_coordinates:
+          missingCoordinates.length,
+      },
+
+      services: serviceCounts,
+    });
+
+  } catch (error: unknown) {
+    if (error instanceof SearchError) {
+      return errorResponse(
+        error.message,
+        error.statusCode
+      );
+    }
+
+    console.error(
+      "Unexpected pharmacy health check error."
+    );
+
+    return errorResponse(
+      "Unable to load the pharmacy directory.",
+      500
+    );
+  }
 }
