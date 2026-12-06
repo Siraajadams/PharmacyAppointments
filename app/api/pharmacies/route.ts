@@ -628,7 +628,45 @@ export async function POST(
       radius_km: SEARCH_RADIUS_KM,
       total: nearbyPharmacies.length,
       pharmacies: nearbyPharmacies,
-      attribution: "Google Maps",
+      
+attribution: "Google Maps",
+
+diagnostics: {
+  postal_code: postal,
+
+  google_postal_coordinates: {
+    latitude: patientLocation.lat,
+    longitude: patientLocation.lng,
+  },
+
+  eligible_pharmacies: eligiblePharmacies.length,
+
+  pharmacy_distances: eligiblePharmacies
+    .filter(pharmacy =>
+      pharmacy.postal_code?.trim() === postal
+    )
+    .map(pharmacy => {
+      const distance = calculateDistance(
+        patientLocation.lat,
+        patientLocation.lng,
+        pharmacy.latitude,
+        pharmacy.longitude
+      );
+
+      return {
+        id: pharmacy.id,
+        name: pharmacy.name,
+        postal_code: pharmacy.postal_code,
+        latitude: pharmacy.latitude,
+        longitude: pharmacy.longitude,
+        calculated_distance_km: Number(
+          distance.toFixed(3)
+        ),
+        within_5km: distance <= SEARCH_RADIUS_KM,
+      };
+    }),
+},
+
 
       message:
         nearbyPharmacies.length > 0
