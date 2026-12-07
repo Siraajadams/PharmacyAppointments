@@ -23,6 +23,10 @@ class BookingError extends Error {
   }
 }
 
+// ============================================
+// STANDARD API RESPONSE
+// ============================================
+
 function reply(data: unknown, status = 200) {
   return NextResponse.json(data, {
     status,
@@ -31,6 +35,10 @@ function reply(data: unknown, status = 200) {
     },
   });
 }
+
+// ============================================
+// SUPABASE SERVER CONNECTION
+// ============================================
 
 function database() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -59,27 +67,94 @@ function database() {
   });
 }
 
-function pilotEnabled() {
-  return (
-    process.env.PA_BOOKING_MODE === "pilot" &&
-    process.env.VERCEL_ENV !== "production"
-  );
+// ============================================
+// CONTROLLED PRODUCTION BOOKING ACTIVATION
+// ============================================
+
+function pilotEnabled(pharmacyId: string) {
+  if (
+    process.env.PA_BOOKING_MODE?.trim() !== "pilot"
+  ) {
+    return false;
+  }
+
+  const environment = process.env.VERCEL_ENV;
+
+  if (
+    environment === "preview" ||
+    environment === "development"
+  ) {
+    return true;
+  }
+
+  if (
+    !environment &&
+    process.env.NODE_ENV === "development"
+  ) {
+    return true;
+  }
+
+  // Only explicitly approved pharmacies
+  // may accept bookings in production.
+
+  const approvedPharmacies = (
+    process.env.PA_PRODUCTION_PILOT_PHARMACIES || ""
+  )
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+
+  return approvedPharmacies.includes(pharmacyId);
 }
 
+// ============================================
+// PATIENT PRIVACY NOTICE
+// ============================================
+
 function privacyNotice() {
+  if (
+    process.env.PA_PRIVACY_NOTICE_APPROVED !== "true"
+  ) {
+    return null;
+  }
+
+  const requiredDetails = [
+    process.env.PA_RESPONSIBLE_PARTY_NAME,
+    process.env.PA_RESPONSIBLE_PARTY_ADDRESS,
+    process.env.PA_PRIVACY_CONTACT_EMAIL,
+    process.env.PA_RETENTION_POLICY,
+    process.env.PA_DATA_TRANSFER_NOTICE,
+  ];
+
+  if (
+    requiredDetails.some(
+      (value) => !value?.trim()
+    )
+  ) {
+    return null;
+  }
+
   const value =
-    process.env.PA_PRIVACY_NOTICE_URL || "";
+    process.env.PA_PRIVACY_NOTICE_URL?.trim() || "";
 
   try {
     const url = new URL(value);
 
-    return url.protocol === "https:"
+    return (
+      url.protocol === "https:" &&
+      !url.username &&
+      !url.password
+    )
       ? url.toString()
       : null;
   } catch {
     return null;
   }
 }
+
+// ============================================
+// SOUTH AFRICAN DATE
+// ============================================
 
 function todaySA() {
   return new Date(
@@ -100,8 +175,14 @@ function validDate(value: string) {
   );
 }
 
+// ============================================
+// SOUTH AFRICAN ID VALIDATION
+// ============================================
+
 function validSAID(id: string, dob: string) {
-  if (!/^\d{13}$/.test(id)) return false;
+  if (!/^\d{13}$/.test(id)) {
+    return false;
+  }
 
   if (!validDate(dob) || dob > todaySA()) {
     return false;
@@ -122,7 +203,10 @@ function validSAID(id: string, dob: string) {
 
     if (i % 2 === 1) {
       digit *= 2;
-      if (digit > 9) digit -= 9;
+
+      if (digit > 9) {
+        digit -= 9;
+      }
     }
 
     total += digit;
@@ -131,6 +215,10 @@ function validSAID(id: string, dob: string) {
   return total % 10 === 0;
 }
 
+// ============================================
+// FORM FIELD VALIDATION
+// ============================================
+
 function field(
   body: Record<string, unknown>,
   key: string,
@@ -138,7 +226,9 @@ function field(
 ): string {
   const value = body[key];
 
-  if (value == null) return "";
+  if (value == null) {
+    return "";
+  }
 
   if (typeof value !== "string") {
     throw new BookingError("Invalid form field.");
@@ -147,11 +237,17 @@ function field(
   const cleaned = value.trim();
 
   if (cleaned.length > max) {
-    throw new BookingError("Form field is too long.");
+    throw new BookingError(
+      "Form field is too long."
+    );
   }
 
   return cleaned;
 }
+
+// ============================================
+// PRIVATE BOOKING TRACKING TOKEN
+// ============================================
 
 function tokenHash(token: string) {
   if (!/^[a-f0-9]{64}$/.test(token)) {
@@ -165,6 +261,10 @@ function tokenHash(token: string) {
     .digest("hex");
 }
 
+// ============================================
+// SAFE ERROR HANDLING
+// ============================================
+
 function handleError(error: unknown) {
   if (error instanceof BookingError) {
     return reply(
@@ -176,7 +276,8 @@ function handleError(error: unknown) {
     );
   }
 
-  // Do not log patient identity or medical information.
+  // Never log patient identity
+  // or sensitive medical information.
 
   console.error("Appointment API failed.");
 
@@ -196,12 +297,14 @@ function handleError(error: unknown) {
 export async function GET(request: NextRequest) {
   try {
     const pharmacyId =
-      request.nextUrl.searchParams.get(
-        "pharmacy_id"
-      )?.trim();
+      request.nextUrl.searchParams
+        .get("pharmacy_id")
+        ?.trim();
 
     if (!pharmacyId || pharmacyId.length > 100) {
-      throw new BookingError("Select a pharmacy.");
+      throw new BookingError(
+        "Select a pharmacy."
+      );
     }
 
     const supabase = database();
@@ -218,7 +321,9 @@ export async function GET(request: NextRequest) {
 
         supabase
           .from("pa_booking_settings")
-          .select("booking_enabled,email_verified")
+          .select(
+            "booking_enabled,email_verified"
+          )
           .eq("pharmacy_id", pharmacyId)
           .maybeSingle(),
 
@@ -260,6 +365,16 @@ export async function GET(request: NextRequest) {
         )
       : [];
 
+    // All activation requirements must be met.
+
+    const bookingAvailable = Boolean(
+      pilotEnabled(pharmacyId) &&
+      notice &&
+      settings.data?.booking_enabled &&
+      settings.data?.email_verified &&
+      availableServices.length > 0
+    );
+
     return reply({
       success: true,
 
@@ -272,15 +387,9 @@ export async function GET(request: NextRequest) {
 
       privacy_notice_url: notice,
 
-      booking_enabled: Boolean(
-        pilotEnabled() &&
-        notice &&
-        settings.data?.booking_enabled &&
-        settings.data?.email_verified &&
-        availableServices.length > 0
-      ),
+      booking_enabled: bookingAvailable,
 
-      pilot: pilotEnabled(),
+      pilot: pilotEnabled(pharmacyId),
     });
 
   } catch (error) {
@@ -289,7 +398,7 @@ export async function GET(request: NextRequest) {
 }
 
 // ============================================
-// POST: BOOK APPOINTMENT OR TRACK STATUS
+// POST: CREATE OR TRACK AN APPOINTMENT
 // ============================================
 
 export async function POST(request: NextRequest) {
@@ -308,7 +417,9 @@ export async function POST(request: NextRequest) {
     try {
       parsed = JSON.parse(raw);
     } catch {
-      throw new BookingError("Invalid request.");
+      throw new BookingError(
+        "Invalid request."
+      );
     }
 
     if (
@@ -316,25 +427,36 @@ export async function POST(request: NextRequest) {
       typeof parsed !== "object" ||
       Array.isArray(parsed)
     ) {
-      throw new BookingError("Invalid request.");
+      throw new BookingError(
+        "Invalid request."
+      );
     }
 
-    const body = parsed as Record<string, unknown>;
+    const body =
+      parsed as Record<string, unknown>;
 
-    const action = field(body, "action", 30);
-    const pharmacyId = field(body, "pharmacy_id", 100);
-    const token = field(body, "tracking_token", 64);
+    const action =
+      field(body, "action", 30);
+
+    const pharmacyId =
+      field(body, "pharmacy_id", 100);
+
+    const token =
+      field(body, "tracking_token", 64);
 
     if (!pharmacyId) {
-      throw new BookingError("Select a pharmacy.");
+      throw new BookingError(
+        "Select a pharmacy."
+      );
     }
 
     const hash = tokenHash(token);
+
     const supabase = database();
 
-    // -----------------------------------------
+    // ========================================
     // SECURE BOOKING STATUS LOOKUP
-    // -----------------------------------------
+    // ========================================
 
     if (action === "status") {
       const { data, error } = await supabase
@@ -367,24 +489,28 @@ export async function POST(request: NextRequest) {
     }
 
     if (action !== "create") {
-      throw new BookingError("Invalid booking action.");
+      throw new BookingError(
+        "Invalid booking action."
+      );
     }
 
-    // -----------------------------------------
-    // PILOT SAFETY CONTROL
-    // -----------------------------------------
+    // ========================================
+    // BOOKING ACTIVATION CONTROL
+    // ========================================
 
-    if (!pilotEnabled() || !privacyNotice()) {
+    if (
+      !pilotEnabled(pharmacyId) ||
+      !privacyNotice()
+    ) {
       throw new BookingError(
         "Online bookings are not yet available.",
         503
       );
     }
 
-    // -----------------------------------------
-    // CHECK FOR AN EXISTING REQUEST
-    // Avoid duplicate bookings after retries.
-    // -----------------------------------------
+    // ========================================
+    // PREVENT DUPLICATE BOOKINGS
+    // ========================================
 
     const existing = await supabase
       .from("pa_bookings")
@@ -407,12 +533,15 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // -----------------------------------------
+    // ========================================
     // PATIENT REGISTRATION
-    // -----------------------------------------
+    // ========================================
 
-    const firstName = field(body, "first_name", 100);
-    const surname = field(body, "surname", 100);
+    const firstName =
+      field(body, "first_name", 100);
+
+    const surname =
+      field(body, "surname", 100);
 
     const documentType =
       field(body, "document_type", 30);
@@ -433,11 +562,19 @@ export async function POST(request: NextRequest) {
     const email =
       field(body, "email", 254);
 
+    // ----------------------------------------
+    // PATIENT NAME
+    // ----------------------------------------
+
     if (!firstName || !surname) {
       throw new BookingError(
         "First name and surname are required."
       );
     }
+
+    // ----------------------------------------
+    // DATE OF BIRTH
+    // ----------------------------------------
 
     if (!validDate(dob) || dob > todaySA()) {
       throw new BookingError(
@@ -445,14 +582,25 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // ----------------------------------------
+    // IDENTIFICATION TYPE
+    // ----------------------------------------
+
     if (
-      !["sa_id", "passport", "no_identity"]
-        .includes(documentType)
+      ![
+        "sa_id",
+        "passport",
+        "no_identity",
+      ].includes(documentType)
     ) {
       throw new BookingError(
         "Select an identification type."
       );
     }
+
+    // ----------------------------------------
+    // SOUTH AFRICAN ID
+    // ----------------------------------------
 
     if (
       documentType === "sa_id" &&
@@ -463,6 +611,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // ----------------------------------------
+    // PASSPORT
+    // ----------------------------------------
+
     if (
       documentType === "passport" &&
       (!documentNumber || !passportCountry)
@@ -471,6 +623,10 @@ export async function POST(request: NextRequest) {
         "Enter the passport number and country of issue."
       );
     }
+
+    // ----------------------------------------
+    // PATIENT WITHOUT IDENTITY DOCUMENT
+    // ----------------------------------------
 
     if (
       documentType === "no_identity" &&
@@ -481,6 +637,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // ----------------------------------------
+    // EMAIL VALIDATION
+    // ----------------------------------------
+
     if (
       email &&
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
@@ -489,6 +649,10 @@ export async function POST(request: NextRequest) {
         "Enter a valid email address."
       );
     }
+
+    // ----------------------------------------
+    // MOBILE NUMBER VALIDATION
+    // ----------------------------------------
 
     if (
       mobile &&
@@ -499,9 +663,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // -----------------------------------------
+    // ========================================
     // FUNDING DETAILS
-    // -----------------------------------------
+    // ========================================
 
     const funding =
       field(body, "funding_type", 30);
@@ -535,16 +699,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // -----------------------------------------
+    // ========================================
     // MULTIPLE HEALTHCARE SERVICES
-    // -----------------------------------------
+    // ========================================
 
     if (
       !Array.isArray(body.services) ||
       body.services.length < 1 ||
       body.services.length > 4 ||
       !body.services.every(
-        value =>
+        (value) =>
           typeof value === "string" &&
           SERVICES.includes(value)
       )
@@ -558,10 +722,82 @@ export async function POST(request: NextRequest) {
       ...new Set(body.services as string[]),
     ];
 
-    // -----------------------------------------
+    // ========================================
+    // SERVER-SIDE PHARMACY VERIFICATION
+    // ========================================
+
+    // Do not rely on the public booking form
+    // to establish pharmacy eligibility.
+
+    const [currentPharmacy, currentSettings] =
+      await Promise.all([
+        supabase
+          .from("pa_pharmacies")
+          .select("id,services")
+          .eq("id", pharmacyId)
+          .eq("active", true)
+          .eq("services_verified", true)
+          .maybeSingle(),
+
+        supabase
+          .from("pa_booking_settings")
+          .select(
+            "booking_enabled,email_verified"
+          )
+          .eq("pharmacy_id", pharmacyId)
+          .maybeSingle(),
+      ]);
+
+    if (
+      currentPharmacy.error ||
+      currentSettings.error
+    ) {
+      throw new BookingError(
+        "Unable to verify pharmacy availability.",
+        503
+      );
+    }
+
+    if (
+      !currentPharmacy.data ||
+      !currentSettings.data?.booking_enabled ||
+      !currentSettings.data?.email_verified
+    ) {
+      throw new BookingError(
+        "Online bookings are not yet available at this pharmacy.",
+        503
+      );
+    }
+
+    // ========================================
+    // VERIFY PHARMACY HEALTHCARE SERVICES
+    // ========================================
+
+    const offeredServices: string[] =
+      Array.isArray(
+        currentPharmacy.data.services
+      )
+        ? currentPharmacy.data.services.filter(
+            (service: string) =>
+              SERVICES.includes(service)
+          )
+        : [];
+
+    if (
+      !services.every(
+        (service) =>
+          offeredServices.includes(service)
+      )
+    ) {
+      throw new BookingError(
+        "One or more selected services are unavailable at this pharmacy."
+      );
+    }
+
+    // ========================================
     // APPOINTMENT DATE AND TIME
-    // Africa/Johannesburg: UTC+02:00
-    // -----------------------------------------
+    // AFRICA/JOHANNESBURG UTC+02:00
+    // ========================================
 
     const date =
       field(body, "appointment_date", 10);
@@ -591,23 +827,31 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // ========================================
+    // PATIENT PRIVACY ACKNOWLEDGEMENT
+    // ========================================
+
     if (body.privacy_acknowledged !== true) {
       throw new BookingError(
         "Please acknowledge the patient privacy notice."
       );
     }
 
-    // -----------------------------------------
-    // SAVE PENDING BOOKING
-    // Database triggers validate pharmacy
-    // availability and queue the email.
-    // -----------------------------------------
+    // ========================================
+    // SAVE PENDING APPOINTMENT REQUEST
+    // ========================================
+
+    // Existing database triggers are expected
+    // to validate availability and queue
+    // the pharmacy email notification.
 
     const { data, error } = await supabase
       .from("pa_bookings")
       .insert({
         pharmacy_id: pharmacyId,
+
         first_name: firstName,
+
         surname,
 
         document_type: documentType,
@@ -624,8 +868,11 @@ export async function POST(request: NextRequest) {
 
         date_of_birth: dob,
 
-        mobile_number: mobile || null,
-        email: email || null,
+        mobile_number:
+          mobile || null,
+
+        email:
+          email || null,
 
         funding_type: funding,
 
@@ -666,8 +913,12 @@ export async function POST(request: NextRequest) {
       .select("id,status,requested_at")
       .single();
 
+    // ========================================
+    // HANDLE DATABASE ERRORS
+    // ========================================
+
     if (error) {
-      // Handle a concurrent duplicate submission.
+      // Handle concurrent duplicate submissions.
 
       if (error.code === "23505") {
         const retry = await supabase
@@ -685,8 +936,8 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      // Do not return raw database errors containing
-      // personal information.
+      // Never expose patient information
+      // through raw database errors.
 
       console.error(
         "Booking insert failed:",
@@ -699,10 +950,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // ========================================
+    // SUCCESSFUL APPOINTMENT REQUEST
+    // ========================================
+
     return reply(
       {
         success: true,
+
         booking: data,
+
         message:
           "Appointment request saved. Awaiting pharmacy acceptance.",
       },
