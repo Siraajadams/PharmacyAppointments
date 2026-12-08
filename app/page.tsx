@@ -169,8 +169,6 @@ export default function Home() {
 
           PharmacyAppointments
 
-          <small>SOUTH AFRICA</small>
-
         </div>
 
       </header>
