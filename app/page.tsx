@@ -562,7 +562,7 @@ export default function Home() {
               <h3>Register your details</h3>
 
               <p>
-                Register using your SA ID, passport
+                Register using your ID number, passport
                 or the no identity available option.
               </p>
 
