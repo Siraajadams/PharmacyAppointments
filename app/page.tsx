@@ -745,7 +745,7 @@ export default function Home() {
           </p>
 
           <small>
-            Pharmacy registration is coming soon.
+            Pharmacy owner to email info@pharmacyappointments.co .
           </small>
 
         </section>
