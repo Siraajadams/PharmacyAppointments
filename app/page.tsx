@@ -770,10 +770,10 @@ export default function Home() {
         </p>
 
         <small>
-          © {new Date().getFullYear()}{" "}
-          PharmacyAppointments.
-          All rights reserved.
-        </small>
+  © 2025{" "}
+  PharmacyAppointments.
+  All rights reserved.
+</small>
 
       </footer>
 
