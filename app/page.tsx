@@ -759,7 +759,7 @@ export default function Home() {
       <footer>
 
         <strong>
-          PharmacyAppointments South Africa
+          PharmacyAppointments
         </strong>
 
         <p>
