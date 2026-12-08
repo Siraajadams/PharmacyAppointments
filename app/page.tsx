@@ -201,7 +201,7 @@ export default function Home() {
           </p>
 
           <p>
-            Request appointments for family planning,
+            Request appointments for
             contraception, immunisations, HIV
             prevention and HPV screening.
           </p>
@@ -745,7 +745,7 @@ export default function Home() {
           </p>
 
           <small>
-            Pharmacy owner to email info@pharmacyappointments.co .
+            Pharmacy owner to email info@pharmacyappointments.co 
           </small>
 
         </section>
