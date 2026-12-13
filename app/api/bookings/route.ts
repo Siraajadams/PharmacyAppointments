@@ -403,6 +403,60 @@ export async function GET(request: NextRequest) {
     );
 
     // ========================================
+    // LOAD AVAILABLE APPOINTMENT SLOTS
+    // ========================================
+
+    const requestedDate =
+      request.nextUrl.searchParams.get("date");
+
+    if (requestedDate !== null) {
+
+      if (!validDate(requestedDate)) {
+        throw new BookingError(
+          "Invalid appointment date."
+        );
+      }
+
+      if (!bookingAvailable) {
+        throw new BookingError(
+          "Online bookings are unavailable.",
+          503
+        );
+      }
+
+      const slots = await supabase.rpc(
+        "pa_available_slots",
+        {
+          p_pharmacy_id: pharmacyId,
+          p_date: requestedDate,
+        }
+      );
+
+      if (slots.error) {
+        console.error(
+          "Appointment slot lookup failed:",
+          slots.error.code
+        );
+
+        throw new BookingError(
+          "Unable to load available appointments.",
+          503
+        );
+      }
+
+      return reply({
+        success: true,
+        pharmacy_id: pharmacyId,
+        date: requestedDate,
+        slot_minutes: 30,
+        available_slots: (slots.data || []).map(
+          (row: { slot_time: string }) =>
+            row.slot_time
+        ),
+      });
+    }
+
+    // ========================================
     // SAFE SERVER-SIDE BOOKING DIAGNOSTICS
     // ========================================
 
