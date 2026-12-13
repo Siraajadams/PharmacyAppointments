@@ -58,6 +58,19 @@ function todaySA() {
   ).toISOString().slice(0, 10);
 }
 
+function calculateAge(dateOfBirth: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)) return null;
+  const date = new Date(`${dateOfBirth}T00:00:00Z`);
+  const today = todaySA();
+  if (!Number.isFinite(date.getTime()) ||
+      date.toISOString().slice(0, 10) !== dateOfBirth ||
+      dateOfBirth > today) return null;
+
+  let age = Number(today.slice(0, 4)) - Number(dateOfBirth.slice(0, 4));
+  if (today.slice(5) < dateOfBirth.slice(5)) age--;
+  return age;
+}
+
 function formatAppointment(value: string) {
   return new Date(value).toLocaleString("en-ZA", {
     timeZone: "Africa/Johannesburg",
@@ -141,6 +154,8 @@ export default function BookingPage() {
 
   const [privateCode, setPrivateCode] =
     useState("");
+
+  const [copyMessage, setCopyMessage] = useState("");
 
   const [lookupCode, setLookupCode] =
     useState("");
@@ -226,7 +241,8 @@ export default function BookingPage() {
 
       const dates = birthDates(cleaned);
 
-      setDob(dates[0] || "");
+      // If both centuries are possible, ask the patient to choose.
+      setDob(dates.length === 1 ? dates[0] : "");
 
     } else {
       setDocumentNumber(value.toUpperCase());
@@ -265,14 +281,39 @@ export default function BookingPage() {
       return;
     }
 
-    if (!dob) {
-      setError("Enter the patient's date of birth.");
+    if (calculateAge(dob) === null) {
+      setError("Enter a valid date of birth.");
+      return;
+    }
+
+    if (identity === "sa_id" && !birthDates(documentNumber).includes(dob)) {
+      setError("Select the correct date of birth for the ID entered.");
       return;
     }
 
     const form = new FormData(
       event.currentTarget
     );
+
+    const requestedTime = new Date(
+      `${appointmentDate}T${appointmentTime}:00+02:00`
+    ).getTime();
+
+    if (!Number.isFinite(requestedTime) || requestedTime <= Date.now()) {
+      setError("Please select an appointment date and time in the future.");
+      return;
+    }
+
+    if (funding === "medical_aid" &&
+        !availableSchemes.some(scheme => scheme.code === form.get("medical_scheme_code"))) {
+      setError("Select a medical scheme available on the requested appointment date.");
+      return;
+    }
+
+    if (form.get("privacy") !== "on") {
+      setError("Please acknowledge the patient privacy notice.");
+      return;
+    }
 
     if (!submissionToken.current) {
       submissionToken.current = makePrivateCode();
@@ -360,6 +401,8 @@ export default function BookingPage() {
 
       setBooking(data.booking);
       setPrivateCode(token);
+      setCopyMessage("");
+      setLookupCode(token);
 
       // Clear sensitive registration data.
 
@@ -440,6 +483,15 @@ export default function BookingPage() {
     }
   }
 
+  async function copyTrackingCode() {
+    try {
+      await navigator.clipboard.writeText(privateCode);
+      setCopyMessage("Tracking code copied. Keep it private.");
+    } catch {
+      setCopyMessage("Please select and copy the code manually.");
+    }
+  }
+
   const availableSchemes =
     config?.medical_schemes.filter(scheme => {
       const date = appointmentDate || todaySA();
@@ -454,22 +506,25 @@ export default function BookingPage() {
   const possibleBirthDates =
     birthDates(documentNumber);
 
+  const patientAge = calculateAge(dob);
+
   return (
     <main className="booking-page">
 
       <a href="/">← Find another pharmacy</a>
 
-      <header className="booking-header">
+      <div className="booking-header" role="banner">
         <h1>PharmacyAppointments</h1>
         <p>South Africa · Patient Booking</p>
-      </header>
+      </div>
 
       {loading && (
         <p>Loading pharmacy details...</p>
       )}
 
       {config && (
-        <section className="panel">
+        <section className="panel pharmacy-summary">
+          <small>Selected pharmacy</small>
           <h2>{config.pharmacy.name}</h2>
           <p>{config.pharmacy.address}</p>
         </section>
@@ -507,16 +562,28 @@ export default function BookingPage() {
           <h3>Private booking tracking code</h3>
 
           <textarea
+            aria-label="Private booking tracking code"
             value={privateCode}
             readOnly
             rows={3}
           />
 
+          <button
+            type="button"
+            className="primary"
+            onClick={copyTrackingCode}
+          >
+            Copy private tracking code
+          </button>
+
+          {copyMessage && <small role="status">{copyMessage}</small>}
+
           <p>
             Save this code securely. You will need
-            it to check your appointment if you
-            have not provided an email address.
+            it to check your appointment status.
             Do not share it with other people.
+            If no contact details were provided,
+            use this code to check for updates.
           </p>
 
           <p>
@@ -659,7 +726,9 @@ export default function BookingPage() {
                     required
                   >
                     <option value="">
-                      Enter valid ID first
+                      {possibleBirthDates.length
+                        ? "Select correct date of birth"
+                        : "Enter valid ID first"}
                     </option>
 
                     {possibleBirthDates.map(date => (
@@ -698,6 +767,12 @@ export default function BookingPage() {
               </label>
             )}
 
+            {patientAge !== null && (
+              <div className="age-display" aria-live="polite">
+                Patient age: <strong>{patientAge} {patientAge === 1 ? "year" : "years"}</strong>
+              </div>
+            )}
+
             <div className="two-columns">
 
               <label>
@@ -721,6 +796,13 @@ export default function BookingPage() {
               </label>
 
             </div>
+
+            <small>
+              We recommend providing a mobile number or email address
+              so the pharmacy can contact you. If neither is available,
+              you can still request an appointment and check its status
+              using your private tracking code.
+            </small>
 
           </section>
 
@@ -907,9 +989,9 @@ export default function BookingPage() {
             </div>
 
             <small>
-              Appointment times are South African
-              local time and subject to pharmacy
-              availability.
+              Choose your preferred date and time (South African local time).
+              This is not a live availability calendar. The pharmacy must
+              accept your request before the appointment is confirmed.
             </small>
 
           </section>
@@ -931,7 +1013,7 @@ export default function BookingPage() {
                 I have read the{" "}
                 <a
                   href={
-                    config.privacy_notice_url || "#"
+                    config.privacy_notice_url || "/privacy"
                   }
                   target="_blank"
                   rel="noopener noreferrer"
@@ -1001,6 +1083,9 @@ export default function BookingPage() {
               autoComplete="off"
               required
               maxLength={64}
+              minLength={64}
+              pattern="[0-9a-fA-F]{64}"
+              title="Enter the 64-character private tracking code."
             />
           </label>
 
@@ -1067,6 +1152,8 @@ export default function BookingPage() {
 
       <style jsx>{`
         .booking-page {
+          box-sizing: border-box;
+          width: 100%;
           max-width: 900px;
           margin: auto;
           padding: 24px;
@@ -1075,6 +1162,11 @@ export default function BookingPage() {
         }
 
         .booking-header {
+          position: static !important;
+          inset: auto !important;
+          z-index: auto !important;
+          transform: none !important;
+          box-sizing: border-box;
           background: #14675e;
           color: white;
           padding: 24px;
@@ -1085,6 +1177,23 @@ export default function BookingPage() {
         .booking-header h1 {
           margin: 0;
           font-size: 28px;
+        }
+
+        .booking-header p {
+          color: #e5f5f2;
+          margin: 8px 0 0;
+        }
+
+        .pharmacy-summary h2 {
+          margin: 8px 0;
+        }
+
+        .age-display {
+          background: #edf6f3;
+          padding: 12px;
+          border-radius: 8px;
+          margin: 14px 0;
+          overflow-wrap: anywhere;
         }
 
         .panel {
@@ -1130,7 +1239,7 @@ export default function BookingPage() {
 
         .two-columns {
           display: grid;
-          grid-template-columns: 1fr 1fr;
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
           gap: 16px;
         }
 
