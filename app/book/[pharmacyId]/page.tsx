@@ -149,6 +149,20 @@ export default function BookingPage() {
   const [appointmentTime, setAppointmentTime] =
     useState("");
 
+  const [slotRefresh, setSlotRefresh] = useState(0);
+  const [slotResult, setSlotResult] = useState<{
+    key: string;
+    times: string[];
+    error: string;
+  } | null>(null);
+
+  const slotKey = JSON.stringify([pharmacyId, appointmentDate, slotRefresh]);
+  const currentSlots = slotResult?.key === slotKey ? slotResult : null;
+  const slotsLoading = Boolean(appointmentDate && config?.booking_enabled && !currentSlots);
+  const availableSlots = currentSlots?.times ?? [];
+  const slotError = currentSlots?.error ?? "";
+  const slotSelected = Boolean(appointmentTime && availableSlots.includes(appointmentTime));
+
   const [booking, setBooking] =
     useState<Booking | null>(null);
 
@@ -223,6 +237,76 @@ export default function BookingPage() {
   }, [pharmacyId]);
 
   // ==========================================
+  // LIVE APPOINTMENT AVAILABILITY
+  // ==========================================
+
+  useEffect(() => {
+    if (!appointmentDate || !config?.booking_enabled || booking) return;
+
+    const controller = new AbortController();
+    let cancelled = false;
+
+    async function loadSlots() {
+      try {
+        const query = new URLSearchParams({
+          pharmacy_id: pharmacyId,
+          date: appointmentDate,
+        });
+        const response = await fetch(`/api/bookings?${query.toString()}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const data = await response.json();
+
+        if (!response.ok || !data.success || !Array.isArray(data.available_slots)) {
+          throw new Error(
+            typeof data.error === "string" ? data.error : "Unable to load appointment times."
+          );
+        }
+        if (data.pharmacy_id !== pharmacyId || data.date !== appointmentDate) {
+          throw new Error("Appointment availability did not match the selected date.");
+        }
+        const times = [...new Set<string>(
+          data.available_slots.filter((value: unknown): value is string =>
+            typeof value === "string" && /^([01]\d|2[0-3]):(00|30)$/.test(value)
+          )
+        )].sort();
+
+        if (!cancelled) {
+          setSlotResult({ key: slotKey, times, error: "" });
+          setAppointmentTime(current => times.includes(current) ? current : "");
+        }
+      } catch (e) {
+        if (!cancelled) {
+          setSlotResult({
+            key: slotKey,
+            times: [],
+            error: e instanceof Error ? e.message : "Unable to load appointment times.",
+          });
+          setAppointmentTime("");
+        }
+      }
+    }
+
+    void loadSlots();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [pharmacyId, appointmentDate, slotKey, config?.booking_enabled, booking]);
+
+  function changeAppointmentDate(value: string) {
+    setAppointmentDate(value);
+    setAppointmentTime("");
+    setSlotResult(null);
+  }
+
+  function refreshAppointmentSlots() {
+    setSlotResult(null);
+    setSlotRefresh(current => current + 1);
+  }
+
+  // ==========================================
   // IDENTIFICATION TYPE
   // ==========================================
 
@@ -295,12 +379,17 @@ export default function BookingPage() {
       event.currentTarget
     );
 
+    if (!slotSelected) {
+      setError("Select an available appointment time first.");
+      return;
+    }
+
     const requestedTime = new Date(
       `${appointmentDate}T${appointmentTime}:00+02:00`
     ).getTime();
 
-    if (!Number.isFinite(requestedTime) || requestedTime <= Date.now()) {
-      setError("Please select an appointment date and time in the future.");
+    if (!Number.isFinite(requestedTime) || requestedTime < Date.now() + 30 * 60 * 1000) {
+      setError("Please select an appointment at least 30 minutes in advance.");
       return;
     }
 
@@ -962,36 +1051,58 @@ export default function BookingPage() {
                   type="date"
                   min={todaySA()}
                   value={appointmentDate}
-                  onChange={e =>
-                    setAppointmentDate(
-                      e.target.value
-                    )
-                  }
+                  onChange={e => changeAppointmentDate(e.target.value)}
+                  disabled={saving}
                   required
                 />
               </label>
 
               <label>
-                Appointment time *
+                Available appointment time *
 
-                <input
-                  type="time"
-                  value={appointmentTime}
-                  onChange={e =>
-                    setAppointmentTime(
-                      e.target.value
-                    )
-                  }
+                <select
+                  value={slotSelected ? appointmentTime : ""}
+                  onChange={e => setAppointmentTime(e.target.value)}
+                  disabled={saving || !appointmentDate || slotsLoading || !availableSlots.length}
                   required
-                />
+                >
+                  <option value="">
+                    {!appointmentDate ? "Select a date first" :
+                      slotsLoading ? "Loading available times..." :
+                      slotError ? "Unable to load times" :
+                      !availableSlots.length ? "No available times" : "Select a time"}
+                  </option>
+                  {availableSlots.map(time => (
+                    <option key={time} value={time}>{time}</option>
+                  ))}
+                </select>
               </label>
 
             </div>
 
+            <div aria-live="polite">
+              {slotsLoading && <p>Checking pharmacy availability...</p>}
+              {slotError && <div className="error" role="alert">{slotError}</div>}
+              {appointmentDate && currentSlots && !slotError && !availableSlots.length && (
+                <div className="notice">No appointments are available on this date. Please select another date.</div>
+              )}
+              {appointmentDate && currentSlots && !slotError && availableSlots.length > 0 && (
+                <small>{availableSlots.length} available 30-minute appointment times.</small>
+              )}
+            </div>
+
+            {appointmentDate && (
+              <button type="button" className="refresh-slots" onClick={refreshAppointmentSlots}
+                disabled={saving || slotsLoading}>
+                Refresh available times
+              </button>
+            )}
+
             <small>
-              Choose your preferred date and time (South African local time).
-              This is not a live availability calendar. The pharmacy must
-              accept your request before the appointment is confirmed.
+              Monday to Friday: 10:00–17:00. Saturday: 09:00–13:00. Sunday: closed.
+              Times are shown in South African local time and must be booked at least
+              30 minutes in advance. Availability may change before submission.
+              The pharmacy must accept your request before it is confirmed.
             </small>
 
           </section>
@@ -1037,7 +1148,8 @@ export default function BookingPage() {
               type="submit"
               disabled={
                 saving ||
-                services.length === 0
+                services.length === 0 ||
+                !slotSelected
               }
             >
               {saving
@@ -1273,6 +1385,22 @@ export default function BookingPage() {
           font-size: 16px;
           font-weight: 600;
           cursor: pointer;
+        }
+
+        .refresh-slots {
+          background: white;
+          color: #14675e;
+          border: 1px solid #14675e;
+          border-radius: 8px;
+          padding: 10px 14px;
+          margin: 10px 0;
+          cursor: pointer;
+          font: inherit;
+        }
+
+        .refresh-slots:disabled {
+          opacity: 0.5;
+          cursor: not-allowed;
         }
 
         .primary:disabled {
