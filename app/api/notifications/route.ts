@@ -21,6 +21,12 @@ type Notification = {
   attempts: number;
 };
 
+type EmailMessage = {
+  subject: string;
+  text: string;
+  html: string;
+};
+
 // ============================================
 // STANDARD API RESPONSE
 // ============================================
@@ -36,7 +42,7 @@ function reply(data: unknown, status = 200) {
 }
 
 // ============================================
-// SUPABASE SERVER CONNECTION
+// SUPABASE CONNECTION
 // ============================================
 
 function database() {
@@ -64,7 +70,7 @@ function database() {
 }
 
 // ============================================
-// PROTECT NOTIFICATION ENDPOINT
+// CRON AUTHENTICATION
 // ============================================
 
 function authorised(request: NextRequest) {
@@ -78,9 +84,7 @@ function authorised(request: NextRequest) {
     request.headers.get("authorization") || ""
   );
 
-  const expected = Buffer.from(
-    `Bearer ${secret}`
-  );
+  const expected = Buffer.from(`Bearer ${secret}`);
 
   if (received.length !== expected.length) {
     return false;
@@ -90,7 +94,7 @@ function authorised(request: NextRequest) {
 }
 
 // ============================================
-// EMAIL VALIDATION
+// VALIDATION
 // ============================================
 
 function validEmail(email: string) {
@@ -99,6 +103,15 @@ function validEmail(email: string) {
     email.length <= 254 &&
     /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)
   );
+}
+
+function escapeHtml(value: string) {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 // ============================================
@@ -117,7 +130,7 @@ function configuration() {
     !appUrl ||
     rsvpSecret.length < 32
   ) {
-    throw new Error("Email configuration incomplete.");
+    throw new Error("Email or RSVP configuration incomplete.");
   }
 
   const url = new URL(appUrl);
@@ -138,7 +151,7 @@ function configuration() {
 }
 
 // ============================================
-// SHARED EMAIL DESIGN
+// SHARED OUTLOOK-COMPATIBLE EMAIL DESIGN
 // ============================================
 
 function emailLayout(
@@ -146,114 +159,200 @@ function emailLayout(
   content: string
 ) {
   return `
-    <!DOCTYPE html>
-    <html>
-      <body style="
-        margin:0;
-        padding:24px;
-        background:#f4f8f8;
-        font-family:Arial,Helvetica,sans-serif;
-        color:#263838;
-      ">
-        <div style="
-          max-width:600px;
-          margin:auto;
-          background:white;
-          border-radius:16px;
-          overflow:hidden;
-          border:1px solid #dce8e6;
-        ">
-          <div style="
-            background:#075e59;
-            color:white;
-            padding:28px;
-          ">
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport"
+    content="width=device-width, initial-scale=1">
+  <title>PharmacyAppointments</title>
+</head>
+
+<body style="
+  margin:0;
+  padding:0;
+  background-color:#f4f8f8;
+  font-family:Arial,Helvetica,sans-serif;
+  color:#263838;
+">
+
+<table role="presentation"
+  width="100%"
+  cellspacing="0"
+  cellpadding="0"
+  border="0"
+  bgcolor="#f4f8f8">
+
+  <tr>
+    <td align="center" style="padding:24px 10px;">
+
+      <table role="presentation"
+        width="600"
+        cellspacing="0"
+        cellpadding="0"
+        border="0"
+        bgcolor="#ffffff"
+        style="width:100%;max-width:600px;">
+
+        <tr>
+          <td bgcolor="#075e59"
+            style="padding:28px;color:#ffffff;">
+
             <h1 style="
               margin:0;
+              color:#ffffff;
               font-size:25px;
+              font-family:Arial,sans-serif;
             ">
               PharmacyAppointments
             </h1>
 
             <p style="
-              margin-bottom:0;
-              color:#cdebe6;
+              color:#d1fae5;
+              margin:10px 0 0;
             ">
               South Africa · Community Pharmacy
             </p>
-          </div>
 
-          <div style="
+          </td>
+        </tr>
+
+        <tr>
+          <td style="
             padding:28px;
             line-height:1.7;
+            font-size:15px;
           ">
-            <h2 style="color:#075e59;">
-              ${heading}
+
+            <h2 style="color:#075e59;margin-top:0;">
+              ${escapeHtml(heading)}
             </h2>
 
             ${content}
 
             <p>
-              Kind regards,<br />
+              Kind regards,<br>
               <strong>PharmacyAppointments</strong>
             </p>
-          </div>
 
-          <div style="
-            background:#f4f8f8;
-            text-align:center;
-            padding:20px;
-            font-size:12px;
-            color:#647878;
-          ">
+          </td>
+        </tr>
+
+        <tr>
+          <td
+            align="center"
+            bgcolor="#edf6f4"
+            style="
+              padding:20px;
+              color:#647878;
+              font-size:12px;
+            "
+          >
             PharmacyAppointments · South Africa
-            <br />
+            <br>
             Automated appointment notification
-          </div>
-        </div>
-      </body>
-    </html>
-  `;
+          </td>
+        </tr>
+
+      </table>
+
+    </td>
+  </tr>
+
+</table>
+
+</body>
+</html>
+`;
 }
 
 // ============================================
-// EMAIL BUTTON
+// CLICKABLE EMAIL BUTTON
 // ============================================
 
 function emailButton(
   url: string,
-  label: string
+  label: string,
+  color = "#075e59"
 ) {
   return `
-    <p style="
-      text-align:center;
-      margin:30px 0;
-    ">
-      <a href="${url}" style="
-        display:inline-block;
-        background:#075e59;
-        color:white;
-        padding:14px 24px;
-        text-decoration:none;
-        border-radius:8px;
-        font-weight:bold;
-      ">
-        ${label}
-      </a>
-    </p>
+    <table
+      role="presentation"
+      width="100%"
+      cellspacing="0"
+      cellpadding="0"
+      border="0"
+    >
+      <tr>
+        <td align="center"
+          style="padding:10px 0;">
+
+          <table
+            role="presentation"
+            cellspacing="0"
+            cellpadding="0"
+            border="0"
+          >
+            <tr>
+              <td
+                bgcolor="${color}"
+                align="center"
+                style="
+                  border-radius:8px;
+                  mso-padding-alt:16px 28px;
+                "
+              >
+                <a
+                  href="${escapeHtml(url)}"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style="
+                    display:inline-block;
+                    background-color:${color};
+                    color:#ffffff;
+                    padding:16px 28px;
+                    font-size:16px;
+                    font-weight:bold;
+                    font-family:Arial,Helvetica,sans-serif;
+                    text-decoration:underline;
+                    border-radius:8px;
+                    mso-padding-alt:0;
+                  "
+                >
+                  ${escapeHtml(label)}
+                </a>
+              </td>
+            </tr>
+          </table>
+
+        </td>
+      </tr>
+    </table>
   `;
 }
 
 // ============================================
-// PHARMACY RSVP EMAIL TEMPLATE
+// PHARMACY RSVP EMAIL
 // ============================================
 
 function pharmacyEmail(
   appUrl: string,
   token: string
-) {
+): EmailMessage {
+
+  const baseUrl = `${appUrl}/pharmacy/rsvp`;
+
+  // The private token remains in the URL fragment.
+  // Opening a link never changes appointment status.
+
   const rsvpUrl =
-    `${appUrl}/pharmacy/rsvp#token=${encodeURIComponent(token)}`;
+    `${baseUrl}#token=${encodeURIComponent(token)}`;
+
+  const acceptUrl =
+    `${rsvpUrl}&decision=accept`;
+
+  const declineUrl =
+    `${rsvpUrl}&decision=decline`;
 
   const subject =
     "New appointment request | PharmacyAppointments";
@@ -263,19 +362,33 @@ function pharmacyEmail(
     "",
     "A new appointment request has been received.",
     "",
-    "Open your private appointment response link:",
+    "ACCEPT APPOINTMENT:",
+    acceptUrl,
+    "",
+    "DECLINE APPOINTMENT:",
+    declineUrl,
+    "",
+    "VIEW APPOINTMENT:",
+    rsvpUrl,
+    "",
+    "Confirm your response on the secure webpage.",
+    "",
+    "Decline reason options:",
+    "1. Pharmacy is overbooked",
+    "2. Nurse not available",
+    "3. Reschedule to the following week",
+    "4. Pharmacist not available",
+    "5. Healthcare service unavailable",
+    "",
+    "You may suggest an alternative date and time.",
+    "",
+    "If the buttons do not work, copy the complete",
+    "private link into your browser.",
     "",
     rsvpUrl,
     "",
-    "You can accept or decline the appointment.",
-    "",
-    "If declining, please select a reason.",
-    "",
-    "You may also suggest an alternative appointment.",
-    "",
-    "Do not forward this private response link.",
-    "",
-    "Patient identity and clinical information are not included in this email.",
+    "This private link expires at the appointment",
+    "start time. Do not forward it.",
     "",
     "Kind regards,",
     "PharmacyAppointments",
@@ -287,60 +400,113 @@ function pharmacyEmail(
       <p>Dear Pharmacy Team,</p>
 
       <p>
-        A new appointment request has been received
-        through PharmacyAppointments.
+        A new appointment request has been
+        received through PharmacyAppointments.
       </p>
 
       <p>
-        Please respond to the appointment request
-        using the private link below.
+        Please select your response below.
       </p>
 
       ${emailButton(
-        rsvpUrl,
-        "Respond to Appointment"
+        acceptUrl,
+        "ACCEPT APPOINTMENT",
+        "#15803d"
       )}
 
+      ${emailButton(
+        declineUrl,
+        "DECLINE APPOINTMENT",
+        "#b91c1c"
+      )}
+
+      ${emailButton(
+        rsvpUrl,
+        "VIEW APPOINTMENT",
+        "#075e59"
+      )}
+
+      <p>
+        <strong>
+          Your response will only be recorded
+          after you confirm it on the secure page.
+        </strong>
+      </p>
+
+      <table
+        role="presentation"
+        width="100%"
+        cellspacing="0"
+        cellpadding="0"
+        border="0"
+      >
+        <tr>
+          <td bgcolor="#edf8f5"
+            style="padding:18px;">
+
+            <strong>Decline reason options</strong>
+
+            <ol>
+              <li>Pharmacy is overbooked</li>
+              <li>Nurse not available</li>
+              <li>Reschedule to the following week</li>
+              <li>Pharmacist not available</li>
+              <li>Healthcare service unavailable</li>
+            </ol>
+
+            <p>
+              You may also suggest an alternative
+              appointment date and time.
+            </p>
+
+          </td>
+        </tr>
+      </table>
+
       <div style="
-        background:#edf8f5;
-        border-radius:10px;
-        padding:18px;
-        margin-top:24px;
+        background:#f4f8f8;
+        padding:16px;
+        margin-top:20px;
       ">
-        <strong>Available appointment actions</strong>
 
-        <p style="color:#14675e;">
-          &#10003; Accept appointment
-        </p>
-
-        <p style="color:#a52d2d;">
-          &#10005; Decline appointment
-        </p>
+        <strong>Buttons not working?</strong>
 
         <p>
-          If declining, select a reason and optionally
-          suggest an alternative appointment.
+          Copy the complete private link below
+          and paste it into Google Chrome.
         </p>
+
+        <p style="
+          font-size:12px;
+          word-break:break-all;
+          overflow-wrap:anywhere;
+          color:#075e59;
+        ">
+          ${escapeHtml(rsvpUrl)}
+        </p>
+
       </div>
 
       <div style="
         background:#fff8e8;
-        border-radius:8px;
         padding:16px;
         margin-top:20px;
       ">
+
         <strong>Confidentiality</strong>
 
         <p>
-          This link is private and expires at the
-          appointment start time. Do not forward it.
+          This private link expires at the
+          appointment start time.
+          Do not forward it.
         </p>
 
         <p>
           Patient identity, medical aid details
-          and clinical information are not included
-          in this email.
+          and clinical information are not
+          included in this email.
         </p>
+
       </div>
     `
   );
@@ -359,7 +525,8 @@ function pharmacyEmail(
 function patientEmail(
   appUrl: string,
   pharmacyId: string
-) {
+): EmailMessage {
+
   const bookingUrl =
     `${appUrl}/book/${encodeURIComponent(pharmacyId)}`;
 
@@ -371,7 +538,8 @@ function patientEmail(
     "",
     "Your appointment request has an update.",
     "",
-    "Please use your private booking tracking code to check the latest appointment status.",
+    "Please use your private booking tracking",
+    "code to check the latest appointment status.",
     "",
     bookingUrl,
     "",
@@ -391,18 +559,26 @@ function patientEmail(
       </p>
 
       <p>
-        Please check your appointment status using
-        your private booking tracking code.
+        Please check your appointment status
+        using your private booking tracking code.
       </p>
 
       ${emailButton(
         bookingUrl,
-        "Check Appointment Status"
+        "CHECK APPOINTMENT STATUS"
       )}
+
+      <p>
+        If the button does not open, copy
+        the following link into your browser:
+      </p>
+
+      <p style="word-break:break-all;">
+        ${escapeHtml(bookingUrl)}
+      </p>
 
       <div style="
         background:#edf8f5;
-        border-radius:10px;
         padding:18px;
         margin-top:24px;
       ">
@@ -441,6 +617,7 @@ function patientEmail(
 async function processNotifications(
   request: NextRequest
 ) {
+
   if (!authorised(request)) {
     return reply(
       {
@@ -473,7 +650,7 @@ async function processNotifications(
     );
   }
 
-  let config;
+  let config: ReturnType<typeof configuration>;
 
   try {
     config = configuration();
@@ -488,6 +665,7 @@ async function processNotifications(
   }
 
   try {
+
     const supabase = database();
 
     // ========================================
@@ -512,6 +690,7 @@ async function processNotifications(
       .limit(BATCH_SIZE);
 
     if (error) {
+
       console.error(
         "Notification queue error:",
         error.code
@@ -543,9 +722,6 @@ async function processNotifications(
       const attempts =
         (notification.attempts || 0) + 1;
 
-      // Prevent two workers from claiming
-      // the same notification simultaneously.
-
       const claim = await supabase
         .from("pa_booking_notifications")
         .update({
@@ -573,7 +749,7 @@ async function processNotifications(
       try {
 
         // ====================================
-        // LOAD BOOKING DETAILS
+        // LOAD BOOKING
         // ====================================
 
         const booking = await supabase
@@ -595,7 +771,7 @@ async function processNotifications(
         }
 
         // ====================================
-        // VERIFY EMAIL RECIPIENT
+        // VERIFY RECIPIENT
         // ====================================
 
         const recipient =
@@ -604,20 +780,17 @@ async function processNotifications(
             .toLowerCase() || "";
 
         if (!validEmail(recipient)) {
+
           failureReason =
             "Invalid notification recipient.";
 
           throw new Error(failureReason);
         }
 
-        let email: {
-          subject: string;
-          text: string;
-          html: string;
-        };
+        let email: EmailMessage;
 
         // ====================================
-        // NEW BOOKING: PHARMACY RSVP EMAIL
+        // PHARMACY APPOINTMENT REQUEST
         // ====================================
 
         if (
@@ -637,6 +810,7 @@ async function processNotifications(
             .maybeSingle();
 
           if (settings.error) {
+
             failureReason =
               "Pharmacy settings lookup failed.";
 
@@ -653,6 +827,7 @@ async function processNotifications(
             !settings.data?.email_verified ||
             recipient !== verifiedEmail
           ) {
+
             failureReason =
               "Pharmacy recipient not verified.";
 
@@ -662,6 +837,7 @@ async function processNotifications(
           if (
             booking.data.status !== "pending"
           ) {
+
             failureReason =
               "Appointment is no longer pending.";
 
@@ -676,14 +852,14 @@ async function processNotifications(
             !Number.isFinite(appointmentTime) ||
             appointmentTime <= Date.now()
           ) {
+
             failureReason =
               "Appointment has expired.";
 
             throw new Error(failureReason);
           }
 
-          // Generate signed appointment-specific
-          // RSVP link.
+          // Signed private appointment token.
 
           const token = issueRsvp(
             notification.booking_id,
@@ -696,11 +872,11 @@ async function processNotifications(
             token
           );
 
-        // ====================================
-        // ACCEPTED / DECLINED: PATIENT EMAIL
-        // ====================================
-
         } else {
+
+          // ==================================
+          // PATIENT ACCEPTED / DECLINED EMAIL
+          // ==================================
 
           const patientEmailAddress =
             booking.data.email
@@ -710,6 +886,7 @@ async function processNotifications(
           if (
             recipient !== patientEmailAddress
           ) {
+
             failureReason =
               "Patient recipient does not match booking.";
 
@@ -718,17 +895,17 @@ async function processNotifications(
 
           if (
             booking.data.status !==
-              notification.notification_type
+            notification.notification_type
           ) {
+
             failureReason =
               "Patient notification no longer applicable.";
 
             throw new Error(failureReason);
           }
 
-          // Patient email addresses are
-          // self-reported. Never include identity,
-          // clinical details or tracking secrets.
+          // Never disclose clinical details,
+          // identity information or tracking codes.
 
           email = patientEmail(
             config.appUrl,
@@ -737,7 +914,7 @@ async function processNotifications(
         }
 
         // ====================================
-        // SEND EMAIL THROUGH RESEND
+        // SEND EMAIL WITH RESEND
         // ====================================
 
         deliveryStarted = true;
@@ -774,7 +951,7 @@ async function processNotifications(
         );
 
         // ====================================
-        // HANDLE RESEND RESPONSE
+        // HANDLE PROVIDER RESPONSE
         // ====================================
 
         if (!response.ok) {
@@ -806,6 +983,7 @@ async function processNotifications(
           typeof result.id !== "string" ||
           !result.id
         ) {
+
           failureReason =
             "Provider confirmation unavailable.";
 
@@ -813,12 +991,13 @@ async function processNotifications(
         }
 
         // ====================================
-        // RECORD SUCCESSFUL EMAIL SUBMISSION
+        // RECORD SUCCESS
         // ====================================
 
         const update = await supabase
           .from("pa_booking_notifications")
           .update({
+
             delivery_status: "sent",
 
             provider_message_id:
@@ -835,6 +1014,7 @@ async function processNotifications(
           .maybeSingle();
 
         if (update.error || !update.data) {
+
           failureReason =
             "Unable to record provider acceptance.";
 
@@ -845,12 +1025,8 @@ async function processNotifications(
 
       } catch {
 
-        // ====================================
-        // SAFE FAILURE HANDLING
-        // ====================================
-
-        // If the email may already have been
-        // accepted, do not automatically resend.
+        // Never automatically resend if delivery
+        // may already have been accepted.
 
         const uncertain =
           deliveryStarted ||
@@ -859,6 +1035,7 @@ async function processNotifications(
         const update = await supabase
           .from("pa_booking_notifications")
           .update({
+
             delivery_status: uncertain
               ? "processing"
               : "failed",
@@ -896,6 +1073,7 @@ async function processNotifications(
     // ========================================
 
     return reply({
+
       success: true,
       enabled: true,
 
@@ -927,7 +1105,7 @@ async function processNotifications(
 }
 
 // ============================================
-// VERCEL CRON AND MANUAL INVOCATION
+// CRON AND MANUAL INVOCATION
 // ============================================
 
 export async function GET(
