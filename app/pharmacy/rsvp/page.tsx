@@ -1,21 +1,34 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
-import { createClient } from "@supabase/supabase-js";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 
 const reasons: Record<string, string> = {
   overbooked: "Pharmacy is overbooked",
   nurse_unavailable: "Nurse not available",
-  next_week: "Please reschedule to the following week",
+  next_week: "Reschedule to the following week",
   pharmacist_unavailable: "Pharmacist not available",
-  service_unavailable: "Healthcare service unavailable"
+  service_unavailable: "Healthcare service unavailable",
 };
 
 const serviceNames: Record<string, string> = {
   family_planning: "Family planning",
   immunisations: "Immunisations",
   hiv_prep_pep: "HIV prevention (PrEP / PEP)",
-  hpv_screening: "HPV screening"
+  hpv_screening: "HPV screening",
+};
+
+const mailStatus: Record<string, string> = {
+  queued: "Patient notification queued.",
+  processing: "Patient notification being processed.",
+  sent: "Patient email accepted by the email provider.",
+  failed: "Patient notification failed. Contact support.",
+  not_queued: "Patient notification not yet queued.",
+  unknown: "Email status temporarily unavailable.",
 };
 
 type Booking = {
@@ -24,118 +37,167 @@ type Booking = {
   requested_at: string;
   decline_reason: string | null;
   suggested_appointment_at: string | null;
+
   patient_details: {
     gender: string;
     age: number | null;
     services: string[];
   } | null;
-  details_locked: boolean;
+
   details_error: boolean;
+
   patient_notification: {
     status: string;
     sent_at: string | null;
   } | null;
 };
 
-const format = (value: string) =>
-  new Date(value).toLocaleString("en-ZA", {
-    timeZone: "Africa/Johannesburg",
-    dateStyle: "full",
-    timeStyle: "short"
-  });
+// ============================================
+// FORMAT APPOINTMENT DATE AND TIME
+// ============================================
 
-async function requestRsvp(
-  payload: object,
-  jwt = ""
-): Promise<Booking> {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json"
-  };
+function format(value: string) {
+  const date = new Date(value);
 
-  if (jwt) {
-    headers.Authorization = "Bearer " + jwt;
+  if (!Number.isFinite(date.getTime())) {
+    return "Not available";
   }
 
+  return date.toLocaleString("en-ZA", {
+    timeZone: "Africa/Johannesburg",
+    dateStyle: "full",
+    timeStyle: "short",
+  });
+}
+
+// ============================================
+// PASSWORDLESS API REQUEST
+// ============================================
+
+async function requestRsvp(
+  payload: object
+): Promise<Booking> {
   const response = await fetch("/api/rsvp", {
     method: "POST",
-    headers,
+    headers: {
+      "Content-Type": "application/json",
+    },
     body: JSON.stringify(payload),
-    cache: "no-store"
+    cache: "no-store",
   });
 
   const body = await response.json();
 
-  if (!response.ok) {
-    throw new Error(body.error || "Unable to process appointment.");
+  if (!response.ok || !body.booking) {
+    throw new Error(
+      body.error || "Unable to process appointment."
+    );
   }
 
   return body.booking;
 }
 
-const mailStatus: Record<string, string> = {
-  queued: "Patient email queued for sending.",
-  processing: "Patient email is being processed. Delivery may require review.",
-  sent: "Patient email sent to the email provider.",
-  failed: "Patient email failed. Please contact support.",
-  not_queued: "No patient email is queued. Check the booking email address.",
-  unknown: "Patient email status is temporarily unavailable."
-};
+// ============================================
+// RSVP PAGE
+// ============================================
 
 export default function RsvpPage() {
   const [token, setToken] = useState("");
-  const [jwt, setJwt] = useState("");
-  const [booking, setBooking] = useState<Booking | null>(null);
+
+  const initialLink = useRef<{
+    token: string;
+    decision: string | null;
+  } | null>(null);
+
+  const [booking, setBooking] =
+    useState<Booking | null>(null);
 
   const [decision, setDecision] =
     useState<"accept" | "decline" | "">("");
 
   const [reason, setReason] = useState("");
+
   const [date, setDate] = useState("");
+
   const [time, setTime] = useState("");
+
   const [busy, setBusy] = useState(true);
+
   const [error, setError] = useState("");
 
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  // ==========================================
+  // LOAD APPOINTMENT AUTOMATICALLY
+  // ==========================================
 
   useEffect(() => {
     const params = new URLSearchParams(
       window.location.hash.slice(1)
     );
 
-    const value = params.get("token") || "";
-    const chosen = params.get("decision");
+    if (!initialLink.current) {
+      initialLink.current = {
+        token: params.get("token") || "",
+        decision: params.get("decision"),
+      };
+    }
+
+    const {
+      token: value,
+      decision: chosen,
+    } = initialLink.current;
 
     setToken(value);
 
-    if (chosen === "accept" || chosen === "decline") {
+    if (value) {
+      window.history.replaceState(
+        window.history.state,
+        "",
+        window.location.pathname +
+          window.location.search
+      );
+    }
+
+    if (
+      chosen === "accept" ||
+      chosen === "decline"
+    ) {
       setDecision(chosen);
     }
 
     let active = true;
 
     if (!value) {
-      setError("Open the original appointment email link.");
+      setError(
+        "Please open your latest appointment email link."
+      );
+
       setBusy(false);
+
       return;
     }
 
     requestRsvp({
       action: "view",
-      token: value
+      token: value,
     })
-      .then(data => {
-        if (active) setBooking(data);
+      .then((data) => {
+        if (active) {
+          setBooking(data);
+        }
       })
-      .catch(e => {
+      .catch((e) => {
         if (active) {
           setError(
-            e instanceof Error ? e.message : "Unable to load."
+            e instanceof Error
+              ? e.message
+              : "Unable to load appointment."
           );
         }
       })
       .finally(() => {
-        if (active) setBusy(false);
+        if (active) {
+          setBusy(false);
+        }
       });
 
     return () => {
@@ -143,32 +205,45 @@ export default function RsvpPage() {
     };
   }, []);
 
-  // Automatically refresh the email delivery status.
-  // This does not create or resend any email.
+  // ==========================================
+  // REFRESH PATIENT NOTIFICATION STATUS
+  // ==========================================
 
   const bookingStatus = booking?.status;
-  const notification = booking?.patient_notification?.status;
+
+  const notification =
+    booking?.patient_notification?.status;
 
   useEffect(() => {
     if (
       !token ||
-      !["accepted", "declined"].includes(bookingStatus || "") ||
-      !["queued", "processing", "not_queued", "unknown"]
-        .includes(notification || "")
-    ) return;
+      !["accepted", "declined"].includes(
+        bookingStatus || ""
+      ) ||
+      ![
+        "queued",
+        "processing",
+        "not_queued",
+        "unknown",
+      ].includes(notification || "")
+    ) {
+      return;
+    }
 
     let active = true;
+
     let timer: ReturnType<typeof setTimeout>;
+
     let count = 0;
 
-    const refresh = async () => {
+    const refreshStatus = async () => {
       count++;
 
       try {
         const data = await requestRsvp({
           action: "view",
-          token
-        }, jwt);
+          token,
+        });
 
         if (!active) return;
 
@@ -176,538 +251,806 @@ export default function RsvpPage() {
 
         if (
           ["sent", "failed"].includes(
-            data.patient_notification?.status || ""
+            data.patient_notification?.status ||
+              ""
           )
-        ) return;
-
+        ) {
+          return;
+        }
       } catch {
         // Manual refresh remains available.
       }
 
       if (active && count < 12) {
-        timer = setTimeout(refresh, 10000);
+        timer = setTimeout(
+          refreshStatus,
+          10000
+        );
       }
     };
 
-    timer = setTimeout(refresh, 10000);
+    timer = setTimeout(refreshStatus, 10000);
 
     return () => {
       active = false;
       clearTimeout(timer);
     };
+  }, [token, bookingStatus, notification]);
 
-  }, [token, jwt, bookingStatus, notification]);
+  // ==========================================
+  // SUBMIT APPOINTMENT RESPONSE
+  // ==========================================
 
-  // Authorise access to patient demographics.
-
-  async function unlock(event: FormEvent<HTMLFormElement>) {
+  async function submit(
+    event: FormEvent<HTMLFormElement>
+  ) {
     event.preventDefault();
 
-    if (busy) return;
+    if (
+      busy ||
+      !decision ||
+      !booking?.patient_details ||
+      booking.status !== "pending"
+    ) {
+      return;
+    }
+
+    if (decision === "decline" && !reason) {
+      setError(
+        "Please select a reason for declining."
+      );
+      return;
+    }
+
+    if (
+      decision === "decline" &&
+      Boolean(date) !== Boolean(time)
+    ) {
+      setError(
+        "Please select both an alternative date and time."
+      );
+      return;
+    }
 
     setBusy(true);
     setError("");
 
     try {
-      const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const result = await requestRsvp({
+        token,
 
-      const key =
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-        process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+        action: decision,
 
-      if (!url || !key) {
-        throw new Error(
-          "Pharmacy sign-in configuration unavailable."
-        );
-      }
+        reason:
+          decision === "decline"
+            ? reason
+            : null,
 
-      const client = createClient(url, key, {
-        auth: {
-          persistSession: false,
-          autoRefreshToken: false,
-          detectSessionInUrl: false
-        }
+        date:
+          decision === "decline"
+            ? date
+            : null,
+
+        time:
+          decision === "decline"
+            ? time
+            : null,
       });
 
-      const { data, error: authError } =
-        await client.auth.signInWithPassword({
-          email: email.trim(),
-          password
-        });
-
-      if (authError || !data.session) {
-        throw new Error(
-          "Unable to sign in. Check your pharmacy account."
-        );
-      }
-
-      const accessToken = data.session.access_token;
-
-      const result = await requestRsvp({
-        action: "view",
-        token
-      }, accessToken);
-
-      if (result.details_locked) {
-        throw new Error(
-          "Use the confirmed account matching the pharmacy booking email."
-        );
-      }
-
-      setJwt(accessToken);
       setBooking(result);
-
-    } catch (e) {
-      setError(
-        e instanceof Error ? e.message : "Unable to sign in."
-      );
-    } finally {
-      setPassword("");
-      setBusy(false);
-    }
-  }
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-
-    if (busy || !decision) return;
-
-    setBusy(true);
-    setError("");
-
-    try {
-      setBooking(await requestRsvp({
-        token,
-        action: decision,
-        reason,
-        date,
-        time
-      }, jwt));
-
       setDecision("");
-
     } catch (e) {
       setError(
-        e instanceof Error ? e.message : "Unable to save response."
+        e instanceof Error
+          ? e.message
+          : "Unable to save response."
       );
     } finally {
       setBusy(false);
     }
   }
+
+  // ==========================================
+  // MANUAL REFRESH
+  // ==========================================
 
   async function refresh() {
+    if (!token || busy) return;
+
     setError("");
     setBusy(true);
 
     try {
-      setBooking(await requestRsvp({
+      const result = await requestRsvp({
         action: "view",
-        token
-      }, jwt));
+        token,
+      });
+
+      setBooking(result);
     } catch (e) {
       setError(
-        e instanceof Error ? e.message : "Unable to refresh."
+        e instanceof Error
+          ? e.message
+          : "Unable to refresh appointment."
       );
     } finally {
       setBusy(false);
     }
   }
 
+  // ==========================================
+  // PAGE LAYOUT
+  // ==========================================
+
   return (
-    <main className="rsvp">
+    <main className="rsvp-page">
 
-      <header className="brand">
+      <div className="rsvp-brand">
         <h1>PharmacyAppointments</h1>
-        <p>Community Pharmacy · South Africa</p>
-      </header>
 
-      <section className="panel">
+        <p>
+          Community Pharmacy · South Africa
+        </p>
+      </div>
 
-        <h2>RSVP Appointment Request</h2>
+      <section className="rsvp-panel">
+
+        <h2>Appointment Request</h2>
 
         {busy && !booking && (
-          <p>Loading appointment...</p>
+          <p className="center">
+            Loading appointment...
+          </p>
         )}
 
-        {booking && <>
-          <h3>{booking.pharmacy_name}</h3>
+        {booking && (
+          <>
 
-          <p className="center">
-            {format(booking.requested_at)}
-          </p>
+            <div className="pharmacy-summary">
 
-          <p className="status">
-            Status: {booking.status.toUpperCase()}
-          </p>
+              <h3>{booking.pharmacy_name}</h3>
 
-          {booking.status === "pending" ? <>
+              <p className="appointment-label">
+                Requested appointment
+              </p>
 
-            <div className="details">
+              <p className="appointment-date">
+                {format(booking.requested_at)}
+                {" (SAST)"}
+              </p>
 
-              <h3>Patient appointment information</h3>
-
-              {booking.patient_details ? (
-                <dl>
-                  <dt>Gender</dt>
-                  <dd>{booking.patient_details.gender}</dd>
-
-                  <dt>Age</dt>
-                  <dd>
-                    {booking.patient_details.age === null
-                      ? "Not recorded"
-                      : booking.patient_details.age + " years"}
-                  </dd>
-
-                  <dt>Reason for appointment</dt>
-                  <dd>
-                    {booking.patient_details.services.length
-                      ? booking.patient_details.services.map(
-                          s => serviceNames[s] || s.replace(/_/g, " ")
-                        ).join(", ")
-                      : "Not recorded"}
-                  </dd>
-                </dl>
-              ) : booking.details_locked ? <>
-
-                <p>
-                  Sign in using the verified pharmacy booking
-                  email to view patient information.
-                </p>
-
-                <form onSubmit={unlock}>
-                  <label>
-                    Pharmacy email
-                    <input
-                      type="email"
-                      autoComplete="username"
-                      required
-                      value={email}
-                      onChange={e => setEmail(e.target.value)}
-                    />
-                  </label>
-
-                  <label>
-                    Password
-                    <input
-                      type="password"
-                      autoComplete="current-password"
-                      required
-                      value={password}
-                      onChange={e => setPassword(e.target.value)}
-                    />
-                  </label>
-
-                  <button
-                    className="primary full"
-                    type="submit"
-                    disabled={busy}
-                  >
-                    View patient details
-                  </button>
-                </form>
-
-              </> : (
-                <p>
-                  {booking.details_error
-                    ? "Patient details unavailable. Refresh or contact support."
-                    : "Patient details unavailable."}
-                </p>
-              )}
+              <span
+                className={
+                  "status " + booking.status
+                }
+              >
+                {booking.status.toUpperCase()}
+              </span>
 
             </div>
 
-            <form onSubmit={submit}>
+            {booking.status === "pending" ? (
+              <>
 
-              <p>Select your response to the appointment request.</p>
+                {/* PATIENT INFORMATION */}
 
-              <div className="choices">
+                <div className="details">
 
-                <button
-                  type="button"
-                  className="accept"
-                  aria-pressed={decision === "accept"}
-                  disabled={busy}
-                  onClick={() => setDecision("accept")}
-                >
-                  ✓ Accept
-                </button>
+                  <h3>
+                    Patient appointment information
+                  </h3>
 
-                <button
-                  type="button"
-                  className="decline"
-                  aria-pressed={decision === "decline"}
-                  disabled={busy}
-                  onClick={() => setDecision("decline")}
-                >
-                  ✕ Decline
-                </button>
+                  {booking.patient_details ? (
+                    <dl>
 
-              </div>
+                      <dt>Patient gender</dt>
 
-              {decision === "decline" && <>
+                      <dd>
+                        {booking.patient_details.gender}
+                      </dd>
 
-                <label>
-                  Reason for declining *
+                      <dt>Patient age</dt>
 
-                  <select
-                    required
-                    value={reason}
-                    onChange={e => setReason(e.target.value)}
+                      <dd>
+                        {booking.patient_details.age ===
+                        null
+                          ? "Not recorded"
+                          : `${booking.patient_details.age} years`}
+                      </dd>
+
+                      <dt>Healthcare service</dt>
+
+                      <dd>
+                        {booking.patient_details.services
+                          .length
+                          ? booking.patient_details.services
+                              .map(
+                                (service) =>
+                                  serviceNames[service] ||
+                                  service.replace(
+                                    /_/g,
+                                    " "
+                                  )
+                              )
+                              .join(", ")
+                          : "Not recorded"}
+                      </dd>
+
+                    </dl>
+                  ) : (
+                    <>
+
+                      <p>
+                        Patient information could
+                        not be loaded.
+                      </p>
+
+                      <button
+                        type="button"
+                        className="full secondary"
+                        disabled={busy}
+                        onClick={refresh}
+                      >
+                        Reload patient details
+                      </button>
+
+                    </>
+                  )}
+
+                </div>
+
+                {/* ACCEPT OR DECLINE */}
+
+                <form onSubmit={submit}>
+
+                  <h3>Pharmacy response</h3>
+
+                  <p className="muted">
+                    Review the appointment details
+                    and select your response.
+                  </p>
+
+                  <div className="choices">
+
+                    <button
+                      type="button"
+                      className={
+                        decision === "accept"
+                          ? "accept selected"
+                          : "accept"
+                      }
+                      aria-pressed={
+                        decision === "accept"
+                      }
+                      disabled={
+                        busy ||
+                        !booking.patient_details
+                      }
+                      onClick={() =>
+                        setDecision("accept")
+                      }
+                    >
+                      ✓ Accept
+                    </button>
+
+                    <button
+                      type="button"
+                      className={
+                        decision === "decline"
+                          ? "decline selected"
+                          : "decline"
+                      }
+                      aria-pressed={
+                        decision === "decline"
+                      }
+                      disabled={
+                        busy ||
+                        !booking.patient_details
+                      }
+                      onClick={() =>
+                        setDecision("decline")
+                      }
+                    >
+                      ✕ Decline
+                    </button>
+
+                  </div>
+
+                  {/* DECLINE REASONS */}
+
+                  {decision === "decline" && (
+                    <div className="decline-section">
+
+                      <label>
+                        Reason for declining *
+
+                        <select
+                          required
+                          value={reason}
+                          onChange={(e) =>
+                            setReason(
+                              e.target.value
+                            )
+                          }
+                        >
+                          <option value="">
+                            Select decline reason
+                          </option>
+
+                          {Object.entries(
+                            reasons
+                          ).map(([key, label]) => (
+                            <option
+                              key={key}
+                              value={key}
+                            >
+                              {label}
+                            </option>
+                          ))}
+                        </select>
+
+                      </label>
+
+                      <label>
+                        Alternative date (optional)
+
+                        <input
+                          type="date"
+                          value={date}
+                          onChange={(e) => {
+                            setDate(
+                              e.target.value
+                            );
+
+                            if (!e.target.value) {
+                              setTime("");
+                            }
+                          }}
+                        />
+                      </label>
+
+                      {date && (
+                        <label>
+                          Alternative time (SAST)
+
+                          <input
+                            type="time"
+                            step={1800}
+                            required
+                            value={time}
+                            onChange={(e) =>
+                              setTime(
+                                e.target.value
+                              )
+                            }
+                          />
+                        </label>
+                      )}
+
+                      <small>
+                        The alternative is a
+                        suggestion. The patient
+                        must request the new
+                        appointment separately.
+                      </small>
+
+                    </div>
+                  )}
+
+                  {/* CONFIRM RESPONSE */}
+
+                  <button
+                    type="submit"
+                    className={
+                      decision === "decline"
+                        ? "full confirm declined-button"
+                        : "full confirm"
+                    }
+                    disabled={
+                      busy ||
+                      !booking.patient_details ||
+                      !decision ||
+                      (
+                        decision === "decline" &&
+                        (
+                          !reason ||
+                          (!!date && !time)
+                        )
+                      )
+                    }
                   >
-                    <option value="">
-                      Select decline reason
-                    </option>
+                    {busy
+                      ? "Saving response..."
+                      : decision === "accept"
+                      ? "Confirm acceptance"
+                      : decision === "decline"
+                      ? "Confirm decline"
+                      : "Confirm response"}
+                  </button>
 
-                    {Object.entries(reasons).map(([k, v]) => (
-                      <option key={k} value={k}>{v}</option>
-                    ))}
-                  </select>
-                </label>
+                </form>
 
-                <label>
-                  Suggested alternative date (optional)
+              </>
+            ) : ["accepted", "declined"].includes(
+              booking.status
+            ) ? (
+              <>
 
-                  <input
-                    type="date"
-                    value={date}
-                    onChange={e => {
-                      setDate(e.target.value);
-                      if (!e.target.value) setTime("");
-                    }}
-                  />
-                </label>
+                {/* RESPONSE CONFIRMATION */}
 
-                {date && (
-                  <label>
-                    Suggested time (SAST)
-
-                    <input
-                      type="time"
-                      step={1800}
-                      required
-                      value={time}
-                      onChange={e => setTime(e.target.value)}
-                    />
-                  </label>
-                )}
-
-                <small>
-                  An alternative is a suggestion only.
-                  Patient must request it separately.
-                </small>
-
-              </>}
-
-              <button
-                className="primary full"
-                type="submit"
-                disabled={
-                  busy ||
-                  !decision ||
-                  (
-                    decision === "decline" &&
-                    (!reason || (!!date && !time))
-                  )
-                }
-              >
-                {busy ? "Saving..." : "Confirm response"}
-              </button>
-
-            </form>
-
-          </> : <>
-
-            <p className="success">
-              Your appointment response has been recorded.
-            </p>
-
-            {booking.decline_reason && (
-              <p>
-                Reason: {
-                  reasons[booking.decline_reason] ||
-                  "Contact pharmacy"
-                }
-              </p>
-            )}
-
-            {booking.suggested_appointment_at && (
-              <p>
-                Suggested alternative: {
-                  format(booking.suggested_appointment_at)
-                }
-              </p>
-            )}
-
-            {booking.patient_notification && (
-              <div className="details">
-
-                <strong>Patient notification</strong>
-
-                <p role="status">
-                  {mailStatus[booking.patient_notification.status] ||
-                    "Email status unavailable."}
-                </p>
-
-                {booking.patient_notification.status === "sent" &&
-                  booking.patient_notification.sent_at && (
-                  <small>
-                    Sent: {format(booking.patient_notification.sent_at)}.
-                    Inbox receipt is not confirmed here.
-                  </small>
-                )}
-
-                <button
-                  type="button"
-                  className="full"
-                  disabled={busy}
-                  onClick={refresh}
+                <div
+                  className={
+                    booking.status === "accepted"
+                      ? "success"
+                      : "declined-message"
+                  }
                 >
-                  Refresh email status
-                </button>
 
+                  <h3>
+                    {booking.status === "accepted"
+                      ? "Appointment accepted"
+                      : "Appointment declined"}
+                  </h3>
+
+                  <p>
+                    Your response has been saved
+                    successfully.
+                  </p>
+
+                </div>
+
+                {booking.decline_reason && (
+                  <div className="details">
+
+                    <strong>
+                      Reason for declining
+                    </strong>
+
+                    <p>
+                      {reasons[
+                        booking.decline_reason
+                      ] || "Contact pharmacy"}
+                    </p>
+
+                  </div>
+                )}
+
+                {booking.suggested_appointment_at && (
+                  <div className="details">
+
+                    <strong>
+                      Suggested alternative
+                    </strong>
+
+                    <p>
+                      {format(
+                        booking.suggested_appointment_at
+                      )}
+                    </p>
+
+                  </div>
+                )}
+
+                {/* PATIENT EMAIL STATUS */}
+
+                {booking.patient_notification && (
+                  <div className="details">
+
+                    <h3>Patient notification</h3>
+
+                    <p role="status">
+                      {mailStatus[
+                        booking.patient_notification
+                          .status
+                      ] || "Status unavailable"}
+                    </p>
+
+                    {booking.patient_notification
+                      .sent_at && (
+                      <small>
+                        Sent:{" "}
+                        {format(
+                          booking.patient_notification
+                            .sent_at
+                        )}
+                      </small>
+                    )}
+
+                    <button
+                      type="button"
+                      className="full secondary"
+                      disabled={busy}
+                      onClick={refresh}
+                    >
+                      Refresh notification status
+                    </button>
+
+                  </div>
+                )}
+
+              </>
+            ) : (
+              <div className="details">
+                This appointment is no longer
+                awaiting a response.
               </div>
             )}
 
-          </>}
-
-        </>}
-
-        {error && (
-          <p className="error" role="alert">{error}</p>
+          </>
         )}
 
-        <small>
-          Confidential: do not forward this private response link.
-          Patient details are visible only after authorised sign-in.
-        </small>
+        {/* ERROR MESSAGE */}
+
+        {error && (
+          <div
+            className="error"
+            role="alert"
+          >
+            {error}
+          </div>
+        )}
+
+        {!booking && token && !busy && (
+          <button
+            type="button"
+            className="full secondary"
+            onClick={refresh}
+          >
+            Retry loading appointment
+          </button>
+        )}
+
+        <div className="confidential">
+
+          Confidential: This private appointment
+          link is intended for the receiving
+          pharmacy only. Do not forward it.
+
+          If you reload this page, reopen the
+          original appointment email link.
+
+        </div>
 
       </section>
 
+      {/* PAGE STYLING */}
+
       <style jsx>{`
-        .rsvp {
-          max-width: 650px;
+
+        .rsvp-page {
+          position: relative;
+          width: 100%;
+          max-width: 680px;
           margin: 24px auto;
           padding: 16px;
-          color: #203b39;
-          font-family: Arial, sans-serif;
           box-sizing: border-box;
+          font-family: Arial, sans-serif;
+          color: #203b39;
         }
 
-        .brand {
+        .rsvp-brand {
+          position: static !important;
+          inset: auto !important;
+          width: auto;
+          height: auto;
           background: #14675e;
           color: white;
           border-radius: 14px;
           padding: 24px;
+          margin-bottom: 18px;
         }
 
-        .brand h1 {
-          font-size: 26px;
+        .rsvp-brand h1 {
+          color: white;
           margin: 0;
+          font-size: 27px;
+          line-height: 1.3;
           overflow-wrap: anywhere;
         }
 
-        .brand p {
+        .rsvp-brand p {
           color: #e5f5f2;
           margin: 8px 0 0;
+          font-size: 14px;
+          line-height: 1.5;
         }
 
-        .panel {
+        .rsvp-panel {
+          position: static !important;
           background: white;
-          border: 1px solid #d9e6e3;
           border-radius: 14px;
+          border: 1px solid #d9e6e3;
           padding: 24px;
-          margin-top: 18px;
         }
 
-        h2, .panel > h3, .center, .status {
+        h2 {
+          margin: 0 0 20px;
+          text-align: center;
+          font-size: 23px;
+          color: #203b39;
+        }
+
+        h3 {
+          margin: 0 0 14px;
+          font-size: 18px;
+        }
+
+        .center {
           text-align: center;
         }
 
-        .status, .details {
-          background: #edf6f3;
-          padding: 16px;
-          border-radius: 8px;
+        .pharmacy-summary {
+          text-align: center;
+          padding: 18px;
+          background: #f6faf9;
+          border-radius: 10px;
         }
 
-        .status { font-weight: bold; }
+        .pharmacy-summary h3 {
+          color: #14675e;
+          font-size: 22px;
+          margin-bottom: 12px;
+        }
+
+        .appointment-label {
+          color: #536b68;
+          font-size: 13px;
+          margin-bottom: 6px;
+        }
+
+        .appointment-date {
+          font-weight: bold;
+          margin: 0 0 16px;
+          line-height: 1.6;
+        }
+
+        .status {
+          display: inline-block;
+          padding: 8px 16px;
+          border-radius: 6px;
+          font-size: 12px;
+          font-weight: bold;
+        }
+
+        .pending {
+          background: #fff3cd;
+          color: #854d0e;
+        }
+
+        .accepted {
+          background: #dcfce7;
+          color: #166534;
+        }
+
+        .declined {
+          background: #fee2e2;
+          color: #991b1b;
+        }
 
         .details {
-          margin: 18px 0;
+          background: #edf6f3;
+          padding: 20px;
+          margin: 20px 0;
+          border-radius: 10px;
           overflow-wrap: anywhere;
         }
 
-        .details h3 { margin: 0 0 12px; }
+        .details h3 {
+          margin-bottom: 16px;
+          color: #14675e;
+        }
 
         dl {
           display: grid;
-          grid-template-columns: minmax(95px,1fr) minmax(0,2fr);
-          gap: 12px;
+          grid-template-columns:
+            minmax(95px, 1fr)
+            minmax(0, 1.4fr);
+          gap: 14px;
           margin: 0;
         }
 
         dt {
           font-weight: 600;
           color: #536b68;
+          font-size: 14px;
         }
 
         dd {
           margin: 0;
           font-weight: 600;
+          font-size: 15px;
         }
 
         .choices {
           display: grid;
           grid-template-columns: 1fr 1fr;
           gap: 12px;
+          margin-bottom: 18px;
         }
 
         button {
-          padding: 14px;
+          padding: 15px;
           border: 1px solid #14675e;
-          border-radius: 9px;
+          border-radius: 8px;
+          background: white;
+          color: #14675e;
           font: inherit;
           font-weight: 600;
           cursor: pointer;
-          color: #14675e;
-          background: white;
+        }
+
+        button:disabled {
+          opacity: 0.5;
+          cursor: not-allowed;
+        }
+
+        .accept {
+          border-color: #15803d;
+          color: #15803d;
+        }
+
+        .accept.selected {
+          background: #15803d;
+          color: white;
         }
 
         .decline {
-          color: #a52d2d;
-          border-color: #a52d2d;
+          border-color: #b91c1c;
+          color: #b91c1c;
         }
 
-        .accept[aria-pressed=true], .primary {
+        .decline.selected {
+          background: #b91c1c;
+          color: white;
+        }
+
+        .confirm {
           background: #14675e;
           color: white;
+          border-color: #14675e;
         }
 
-        .decline[aria-pressed=true] {
-          background: #a52d2d;
-          color: white;
+        .declined-button {
+          background: #b91c1c;
+          border-color: #b91c1c;
         }
 
         .full {
           width: 100%;
-          margin: 14px 0;
+          margin-top: 16px;
         }
 
-        button:disabled {
-          opacity: .5;
-          cursor: not-allowed;
+        .secondary {
+          background: #ffffff;
+          color: #14675e;
+        }
+
+        .muted {
+          color: #536b68;
+          font-size: 14px;
+          line-height: 1.6;
+        }
+
+        .decline-section {
+          padding: 16px;
+          background: #fff8f6;
+          border: 1px solid #f2dbd7;
+          border-radius: 8px;
         }
 
         label {
           display: block;
-          margin-top: 16px;
           font-weight: 600;
+          margin-bottom: 16px;
         }
 
-        input, select {
+        input,
+        select {
+          display: block;
           width: 100%;
-          box-sizing: border-box;
-          padding: 12px;
           margin-top: 8px;
+          padding: 12px;
+          box-sizing: border-box;
           border: 1px solid #bfd3cf;
           border-radius: 8px;
           background: white;
@@ -717,30 +1060,65 @@ export default function RsvpPage() {
 
         small {
           display: block;
-          margin-top: 12px;
-          line-height: 1.5;
           color: #536b68;
-        }
-
-        .error {
-          background: #fff0ef;
-          color: #922c24;
-          padding: 12px;
-          border-radius: 8px;
+          line-height: 1.6;
+          font-size: 12px;
         }
 
         .success {
-          background: #e4f4ef;
-          color: #14675e;
-          padding: 16px;
-          border-radius: 8px;
-          font-weight: bold;
+          background: #dcfce7;
+          color: #166534;
+          padding: 20px;
+          border-radius: 10px;
+          margin-top: 20px;
         }
 
-        @media(max-width:480px) {
-          .panel { padding: 16px; }
-          .brand { padding: 18px; }
-          .brand h1 { font-size: 22px; }
+        .declined-message {
+          background: #fee2e2;
+          color: #991b1b;
+          padding: 20px;
+          border-radius: 10px;
+          margin-top: 20px;
+        }
+
+        .error {
+          background: #fee2e2;
+          color: #991b1b;
+          padding: 14px;
+          border-radius: 8px;
+          margin-top: 20px;
+        }
+
+        .confidential {
+          border-top: 1px solid #d9e6e3;
+          padding-top: 18px;
+          margin-top: 25px;
+          font-size: 12px;
+          line-height: 1.6;
+          color: #536b68;
+        }
+
+        @media (max-width: 480px) {
+          .rsvp-page {
+            padding: 10px;
+            margin: 12px auto;
+          }
+
+          .rsvp-panel {
+            padding: 16px;
+          }
+
+          .rsvp-brand {
+            padding: 18px;
+          }
+
+          .rsvp-brand h1 {
+            font-size: 22px;
+          }
+
+          .details {
+            padding: 16px;
+          }
         }
 
       `}</style>
