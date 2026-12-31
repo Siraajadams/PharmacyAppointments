@@ -966,7 +966,7 @@ export default function Home() {
         </p>
 
         <small>
-          © {new Date().getFullYear()}{" "}
+          © {2025}
           PharmacyAppointments.
           All rights reserved.
         </small>
