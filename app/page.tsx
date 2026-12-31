@@ -1,9 +1,6 @@
-
 "use client";
 
-import { useState, type FormEvent } from "react";
-
-const SEARCH_RADIUS_KM = 7;
+import { useRef, useState, type FormEvent } from "react";
 
 const services = [
   {
@@ -33,70 +30,95 @@ const services = [
   },
 ];
 
-// ==========================================
-// TYPES
-// ==========================================
-
 type Pharmacy = {
   id: string | number;
   name: string;
   address: string;
-  phone?: string | null;
+  suburb: string;
+  city: string;
+  province: string;
+  postal_code: string;
+  phone: string | null;
   services: string[];
-  distance_km: number;
+  latitude: number;
+  longitude: number;
+  distance_km: number | null;
+  booking_status:
+    | "available"
+    | "unavailable"
+    | "unknown";
+};
+
+type SearchFilters = {
+  q: string;
+  service: string;
+  radius_km: number;
+  online_only: boolean;
+  latitude?: number;
+  longitude?: number;
 };
 
 type SearchResult = {
-  postal: string;
-  service?: string;
-  radius_km?: number;
-  total?: number;
   pharmacies: Pharmacy[];
+  total: number;
+  page: number;
+  page_size: number;
+  radius_km: number | null;
+  warning: string | null;
+  attribution: string | null;
 };
 
-// ==========================================
-// HOMEPAGE
-// ==========================================
-
 export default function Home() {
-  const [postal, setPostal] = useState("");
+  const [query, setQuery] = useState("");
   const [service, setService] = useState("all");
+  const [radius, setRadius] = useState(10);
+
+  const [onlineOnly, setOnlineOnly] =
+    useState(false);
+
   const [busy, setBusy] = useState(false);
+
+  const [locating, setLocating] =
+    useState(false);
 
   const [result, setResult] =
     useState<SearchResult | null>(null);
 
+  const [submitted, setSubmitted] =
+    useState<SearchFilters | null>(null);
+
   const [error, setError] = useState("");
 
-  const radius =
-    result?.radius_km ?? SEARCH_RADIUS_KM;
+  const controller =
+    useRef<AbortController | null>(null);
+
+  const generation = useRef(0);
 
   // ==========================================
-  // SEARCH PHARMACIES
+  // SEARCH LIVE PHARMACY DATABASE
   // ==========================================
 
   async function search(
-    event: FormEvent<HTMLFormElement>
+    filters: SearchFilters,
+    page = 1
   ) {
-    event.preventDefault();
+    const id = ++generation.current;
 
-    if (busy) return;
+    controller.current?.abort();
 
+    const abort = new AbortController();
+
+    controller.current = abort;
+
+    setLocating(false);
+    setBusy(true);
     setError("");
     setResult(null);
-
-    if (!/^\d{4}$/.test(postal)) {
-      setError(
-        "Please enter a valid four-digit postal code."
-      );
-      return;
-    }
-
-    setBusy(true);
+    setSubmitted(filters);
 
     try {
       const response = await fetch(
-        "/api/pharmacies",
+        "/api/pharmacies/directory",
         {
           method: "POST",
 
@@ -107,80 +129,182 @@ export default function Home() {
           cache: "no-store",
 
           body: JSON.stringify({
-            postal,
-            service,
+            ...filters,
+            page,
           }),
+
+          signal: abort.signal,
         }
       );
 
       const data = await response.json();
 
-      if (!response.ok || data.success === false) {
+      if (
+        !response.ok ||
+        data.success !== true ||
+        !Array.isArray(data.pharmacies)
+      ) {
         throw new Error(
           data.error ||
           "Unable to search for pharmacies."
         );
       }
 
-      if (!Array.isArray(data.pharmacies)) {
-        throw new Error(
-          "Invalid pharmacy directory response."
+      if (id === generation.current) {
+        setResult(data as SearchResult);
+      }
+    } catch (err: unknown) {
+      if (
+        id === generation.current &&
+        !abort.signal.aborted
+      ) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Something went wrong. Please try again."
         );
       }
-
-      setResult(data as SearchResult);
-
-    } catch (err: unknown) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Something went wrong. Please try again."
-      );
-
     } finally {
-      setBusy(false);
+      if (id === generation.current) {
+        setBusy(false);
+      }
     }
   }
 
   // ==========================================
-  // BOOKING PAGE LINK
+  // SEARCH BY PHARMACY NAME OR LOCATION
+  // ==========================================
+
+  function submit(
+    event: FormEvent<HTMLFormElement>
+  ) {
+    event.preventDefault();
+
+    if (busy || locating) return;
+
+    if (
+      !query.trim() &&
+      service === "all" &&
+      !onlineOnly
+    ) {
+      setResult(null);
+
+      setError(
+        "Enter a pharmacy name, suburb, town or postal code, or select a healthcare service."
+      );
+
+      return;
+    }
+
+    void search({
+      q: query.trim(),
+      service,
+      radius_km: radius,
+      online_only: onlineOnly,
+    });
+  }
+
+  // ==========================================
+  // FIND PHARMACIES NEAR ME
+  // ==========================================
+
+  function nearMe() {
+    if (busy || locating) return;
+
+    const id = ++generation.current;
+
+    controller.current?.abort();
+
+    setResult(null);
+    setError("");
+
+    if (!navigator.geolocation) {
+      setError(
+        "Location is not available on this device. Enter a suburb or postal code instead."
+      );
+
+      return;
+    }
+
+    setLocating(true);
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        if (id !== generation.current) return;
+
+        setQuery("");
+
+        void search({
+          q: "",
+          service,
+          radius_km: radius,
+          online_only: onlineOnly,
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+        });
+      },
+
+      () => {
+        if (id !== generation.current) return;
+
+        setLocating(false);
+
+        setError(
+          "Unable to access your location. Please enter a suburb or postal code instead."
+        );
+      },
+
+      {
+        enableHighAccuracy: false,
+        timeout: 12000,
+        maximumAge: 60000,
+      }
+    );
+  }
+
+  // ==========================================
+  // EXISTING BOOKING PAGE
   // ==========================================
 
   function bookingLink(
     pharmacyId: string | number
   ) {
-    return `/book/${encodeURIComponent(
-      String(pharmacyId)
-    )}`;
+    return (
+      "/book/" +
+      encodeURIComponent(String(pharmacyId))
+    );
   }
+
+  const pages = result
+    ? Math.ceil(
+        result.total / result.page_size
+      )
+    : 0;
+
+  const disabled = busy || locating;
 
   return (
     <>
-
-      {/* ==================================
-          HEADER
-      ================================== */}
+      {/* HEADER */}
 
       <header>
-
         <div className="brand">
-
           <span className="cross">+</span>
-
           PharmacyAppointments
-
         </div>
 
+        <a
+          className="header-search"
+          href="#find-a-pharmacy"
+        >
+          Find a pharmacy
+        </a>
       </header>
 
       <main>
-
-        {/* ==================================
-            HERO SECTION
-        ================================== */}
+        {/* HERO SECTION */}
 
         <section className="hero">
-
           <span className="tag">
             COMMUNITY PHARMACY HEALTHCARE
           </span>
@@ -196,62 +320,51 @@ export default function Home() {
           </p>
 
           <p>
-            Search by postal code and discover
-            pharmacies within a {radius} km radius.
+            Search by pharmacy name, suburb, town,
+            postal code or your current location.
           </p>
 
           <p>
-            Request appointments for
-            contraception, immunisations, HIV
-            prevention and HPV screening.
+            Request appointments for contraception,
+            immunisations, HIV prevention and HPV
+            screening.
           </p>
-
         </section>
 
-        {/* ==================================
-            PHARMACY SEARCH FORM
-        ================================== */}
+        {/* ENHANCED PHARMACY SEARCH */}
 
-        <form onSubmit={search}>
-
+        <form
+          id="find-a-pharmacy"
+          className="home-search"
+          onSubmit={submit}
+        >
           <h2>
             Find a pharmacy near you
           </h2>
 
-          <label htmlFor="postal">
-            Enter your street postal code
+          <label htmlFor="pharmacy-query">
+            Pharmacy name or location
           </label>
 
           <input
-            id="postal"
-            type="text"
-            inputMode="numeric"
-            autoComplete="postal-code"
-            placeholder="e.g. 7708"
-            maxLength={4}
-            pattern="[0-9]{4}"
-            value={postal}
-            disabled={busy}
-            required
+            id="pharmacy-query"
+            type="search"
+            placeholder="e.g. Palmyra Pharmacy, Claremont or 7708"
+            maxLength={120}
+            value={query}
+            disabled={disabled}
             onChange={(event) =>
-              setPostal(
-                event.target.value
-                  .replace(/\D/g, "")
-                  .slice(0, 4)
-              )
+              setQuery(event.target.value)
             }
           />
 
-          <fieldset disabled={busy}>
-
+          <fieldset disabled={disabled}>
             <legend>
               Select a healthcare service
             </legend>
 
             <div className="services">
-
               {services.map((item) => (
-
                 <label
                   key={item.id}
                   className={
@@ -263,7 +376,6 @@ export default function Home() {
                     )
                   }
                 >
-
                   <input
                     type="radio"
                     name="service"
@@ -275,355 +387,460 @@ export default function Home() {
                   />
 
                   <span>
-                    {item.icon}{" "}
+                    {item.icon}
                   </span>
 
                   {item.name}
-
                 </label>
-
               ))}
-
             </div>
-
           </fieldset>
 
-          <button
-            type="submit"
-            disabled={busy}
-          >
+          {/* RADIUS AND ONLINE BOOKING FILTERS */}
 
-            {busy
-              ? "Searching for pharmacies..."
-              : `Find pharmacies within ${radius} km`
-            }
+          <div className="search-filters">
+            <label htmlFor="search-radius">
+              Nearby search radius
 
-          </button>
+              <select
+                id="search-radius"
+                value={radius}
+                disabled={disabled}
+                onChange={(event) =>
+                  setRadius(
+                    Number(event.target.value)
+                  )
+                }
+              >
+                {[5, 10, 25, 50].map((km) => (
+                  <option
+                    key={km}
+                    value={km}
+                  >
+                    {km} km
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="online-filter">
+              <input
+                type="checkbox"
+                checked={onlineOnly}
+                disabled={disabled}
+                onChange={(event) =>
+                  setOnlineOnly(
+                    event.target.checked
+                  )
+                }
+              />
+
+              Only pharmacies accepting online
+              appointment requests
+            </label>
+          </div>
+
+          <div className="search-actions">
+            <button
+              type="submit"
+              disabled={disabled}
+            >
+              {busy
+                ? "Searching for pharmacies..."
+                : "Search pharmacies"}
+            </button>
+
+            <button
+              type="button"
+              className="location-button"
+              disabled={disabled}
+              onClick={nearMe}
+            >
+              {locating
+                ? "Finding your location..."
+                : "Use my location"}
+            </button>
+          </div>
 
           <small>
-            Distances are measured from the postal
-            code centre in a straight line.
+            Radius applies to postal-code and
+            current-location searches. Distances
+            are straight-line estimates.
           </small>
-
         </form>
 
-        {/* ==================================
-            SEARCH RESULTS
-        ================================== */}
+        {/* SEARCH RESULTS */}
 
-        <section aria-live="polite">
-
+        <section
+          className="home-results"
+          aria-live="polite"
+          aria-busy={busy || locating}
+        >
           {error && (
-
             <div
               className="notice"
               role="alert"
             >
               {error}
             </div>
+          )}
 
+          {busy && (
+            <p>
+              Searching the live pharmacy directory...
+            </p>
+          )}
+
+          {locating && (
+            <p>
+              Getting your location...
+            </p>
           )}
 
           {result && (
-
             <>
-
               <h2>
-                Pharmacies near {result.postal}
+                {result.total}{" "}
+                {result.total === 1
+                  ? "pharmacy"
+                  : "pharmacies"}{" "}
+                found
               </h2>
 
-              <p>
-
-                {result.pharmacies.length}{" "}
-
-                participating{" "}
-
-                {
-                  result.pharmacies.length === 1
-                    ? "pharmacy"
-                    : "pharmacies"
-                }{" "}
-
-                found within {radius} km.
-
-              </p>
-
-              {result.pharmacies.length === 0 && (
-
-                <div className="notice">
-
-                  No participating pharmacies were
-                  found within {radius} km for your
-                  selected service and postal code.
-
-                  Please try another search.
-
-                </div>
-
+              {submitted?.q && (
+                <p>
+                  Search: {submitted.q}
+                </p>
               )}
 
-              {/* ==================================
-                  INDIVIDUAL PHARMACY CARDS
-              ================================== */}
+              {result.radius_km !== null && (
+                <p>
+                  Within {result.radius_km} km
+                  (straight-line distance).
+                </p>
+              )}
 
-              {result.pharmacies.map((pharmacy) => (
+              {result.warning && (
+                <div className="notice">
+                  {result.warning}
+                </div>
+              )}
 
-                <article key={pharmacy.id}>
+              {result.attribution && (
+                <small>
+                  Postal-code location:{" "}
+                  {result.attribution}
+                </small>
+              )}
 
-                  <h3>
-                    {pharmacy.name}
-                  </h3>
+              {result.total === 0 && (
+                <div className="notice">
+                  No matching pharmacies found.
+                  Try another location, a different
+                  service or a larger nearby radius.
+                </div>
+              )}
 
-                  <p>
-                    📍 {pharmacy.address}
-                  </p>
+              <div className="pharmacy-results-grid">
+                {result.pharmacies.map(
+                  (pharmacy) => (
+                    <article
+                      key={pharmacy.id}
+                      className="pharmacy-result"
+                    >
+                      <div className="result-heading">
+                        <h3>
+                          {pharmacy.name}
+                        </h3>
 
-                  <strong>
+                        {pharmacy.distance_km !==
+                          null && (
+                          <strong>
+                            {pharmacy.distance_km.toFixed(1)}
+                            {" "}km away
+                          </strong>
+                        )}
+                      </div>
 
-                    {
-                      Number.isFinite(
-                        pharmacy.distance_km
-                      )
-                        ? `${pharmacy.distance_km.toFixed(1)} km away`
-                        : "Distance unavailable"
-                    }
+                      <span
+                        className={
+                          "booking-status " +
+                          (
+                            pharmacy.booking_status ===
+                            "available"
+                              ? "is-available"
+                              : ""
+                          )
+                        }
+                      >
+                        {pharmacy.booking_status ===
+                        "available"
+                          ? "Online appointment requests"
+                          : pharmacy.booking_status ===
+                            "unknown"
+                          ? "Check booking availability"
+                          : "Contact pharmacy directly"}
+                      </span>
 
-                  </strong>
+                      <p>
+                        📍 {pharmacy.address}
+                      </p>
 
-                  <h4>
-                    Available healthcare services
-                  </h4>
+                      <small>
+                        {[
+                          pharmacy.suburb,
+                          pharmacy.city,
+                          pharmacy.province,
+                          pharmacy.postal_code,
+                        ]
+                          .filter(Boolean)
+                          .join(", ")}
+                      </small>
 
-                  <div className="services">
+                      <h4>
+                        Available healthcare services
+                      </h4>
 
-                    {pharmacy.services.map((id) => {
+                      <div className="result-services">
+                        {pharmacy.services.map(
+                          (id) => {
+                            const item =
+                              services.find(
+                                (entry) =>
+                                  entry.id === id
+                              );
 
-                      const item = services.find(
-                        (entry) =>
-                          entry.id === id
-                      );
+                            return (
+                              <span key={id}>
+                                {item?.icon}{" "}
+                                {item?.name || id}
+                              </span>
+                            );
+                          }
+                        )}
+                      </div>
 
-                      return (
+                      {/* REQUEST APPOINTMENT */}
 
-                        <div
-                          className="option"
-                          key={id}
-                        >
+                      <div className="booking-actions">
+                        {pharmacy.booking_status !==
+                          "unavailable" && (
+                          <>
+                            <a
+                              href={bookingLink(
+                                pharmacy.id
+                              )}
+                              className="book-appointment"
+                            >
+                              {pharmacy.booking_status ===
+                              "available"
+                                ? "📅 Request an appointment"
+                                : "Check appointment availability"}
+                            </a>
 
-                          {item?.icon}{" "}
+                            <small
+                              className="booking-description"
+                            >
+                              Register as a patient,
+                              select your services and
+                              request your preferred
+                              appointment date and time.
+                            </small>
+                          </>
+                        )}
 
-                          {item?.name || id}
+                        {/* CONTACT AND DIRECTIONS */}
 
+                        <div className="contact-actions">
+                          {pharmacy.phone &&
+                            /^[+0-9 ()-]{7,30}$/.test(
+                              pharmacy.phone
+                            ) && (
+                              <a
+                                href={
+                                  "tel:" +
+                                  pharmacy.phone.replace(
+                                    /[^+0-9]/g,
+                                    ""
+                                  )
+                                }
+                              >
+                                📞 Call pharmacy
+                              </a>
+                            )}
+
+                          <a
+                            href={
+                              "https://www.google.com/maps/search/?api=1&query=" +
+                              encodeURIComponent(
+                                pharmacy.latitude +
+                                  "," +
+                                  pharmacy.longitude
+                              )
+                            }
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            📍 Directions
+                          </a>
                         </div>
 
-                      );
+                        {/* CHECK EXISTING APPOINTMENT */}
 
-                    })}
+                        <a
+                          href={
+                            bookingLink(pharmacy.id) +
+                            "#check-appointment"
+                          }
+                          className="check-appointment"
+                        >
+                          Check existing appointment →
+                        </a>
+                      </div>
 
-                  </div>
+                      <p className="booking-note">
+                        Appointment requests are
+                        subject to confirmation by
+                        the pharmacy.
+                      </p>
+                    </article>
+                  )
+                )}
+              </div>
 
-                  {/* ==================================
-                      CONTACT PHARMACY
-                  ================================== */}
+              {/* PAGINATION */}
 
-                  {pharmacy.phone && (
+              {pages > 1 && submitted && (
+                <nav
+                  className="result-pagination"
+                  aria-label="Pharmacy search result pages"
+                >
+                  <button
+                    type="button"
+                    disabled={result.page <= 1}
+                    onClick={() =>
+                      void search(
+                        submitted,
+                        result.page - 1
+                      )
+                    }
+                  >
+                    Previous
+                  </button>
 
-                    <p>
+                  <span>
+                    Page {result.page} of {pages}
+                  </span>
 
-                      <a
-                        href={`tel:${pharmacy.phone}`}
-                      >
-                        📞 Contact pharmacy
-                      </a>
-
-                    </p>
-
-                  )}
-
-                  {/* ==================================
-                      GOOGLE MAPS DIRECTIONS
-                  ================================== */}
-
-                  <p>
-
-                    <a
-                      href={
-                        "https://www.google.com/maps/search/?api=1&query=" +
-                        encodeURIComponent(
-                          pharmacy.name +
-                          " " +
-                          pharmacy.address
-                        )
-                      }
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-
-                      📍 Get directions
-
-                    </a>
-
-                  </p>
-
-                  {/* ==================================
-                      ONLINE APPOINTMENT BOOKING
-                  ================================== */}
-
-                  <div className="booking-actions">
-
-                    <a
-                      href={bookingLink(pharmacy.id)}
-                      className="book-appointment"
-                    >
-
-                      📅 Book an appointment
-
-                    </a>
-
-                    <small
-                      className="booking-description"
-                    >
-
-                      Register as a patient, select
-                      one or more healthcare services
-                      and request your preferred
-                      appointment date and time.
-
-                    </small>
-
-                    <a
-                      href={
-                        bookingLink(pharmacy.id) +
-                        "#check-appointment"
-                      }
-                      className="check-appointment"
-                    >
-
-                      Check existing appointment →
-
-                    </a>
-
-                  </div>
-
-                  {/* ==================================
-                      APPOINTMENT INFORMATION
-                  ================================== */}
-
-                  <p className="booking-note">
-
-                    Appointment requests are subject
-                    to confirmation by the pharmacy.
-
-                  </p>
-
-                </article>
-
-              ))}
-
+                  <button
+                    type="button"
+                    disabled={result.page >= pages}
+                    onClick={() =>
+                      void search(
+                        submitted,
+                        result.page + 1
+                      )
+                    }
+                  >
+                    Next
+                  </button>
+                </nav>
+              )}
             </>
-
           )}
-
         </section>
 
-        {/* ==================================
-            HOW ONLINE BOOKING WORKS
-        ================================== */}
+        {/* HOW ONLINE BOOKING WORKS */}
 
         <section>
-
           <h2>
             How online appointment booking works
           </h2>
 
           <div className="booking-steps">
-
             <div className="booking-step">
-
               <span className="step-number">
                 1
               </span>
 
-              <h3>Find a pharmacy</h3>
+              <h3>
+                Find a pharmacy
+              </h3>
 
               <p>
-                Search using your street postal code
-                and preferred healthcare service.
+                Search by pharmacy name, location
+                or postcode and preferred healthcare
+                service.
               </p>
-
             </div>
 
             <div className="booking-step">
-
               <span className="step-number">
                 2
               </span>
 
-              <h3>Register your details</h3>
+              <h3>
+                Register your details
+              </h3>
 
               <p>
-                Register using your ID number, passport
-                or the no identity available option.
+                Register using your ID number,
+                passport or the no identity available
+                option.
               </p>
-
             </div>
 
             <div className="booking-step">
-
               <span className="step-number">
                 3
               </span>
 
-              <h3>Select your services</h3>
+              <h3>
+                Select your services
+              </h3>
 
               <p>
-                Choose one or more healthcare services
-                and your preferred appointment date
-                and time.
+                Choose one or more healthcare
+                services and your preferred
+                appointment date and time.
               </p>
-
             </div>
 
             <div className="booking-step">
-
               <span className="step-number">
                 4
               </span>
 
-              <h3>Await confirmation</h3>
+              <h3>
+                Await confirmation
+              </h3>
 
               <p>
                 The pharmacy will review your
                 appointment request and confirm
                 availability.
               </p>
-
             </div>
-
           </div>
-
         </section>
 
-        {/* ==================================
-            HEALTHCARE SERVICES
-        ================================== */}
+        {/* HEALTHCARE SERVICES */}
 
         <section>
-
           <h2>
             Our healthcare services
           </h2>
 
           <article>
-
             <h3>
               💊 Family Planning & Contraception
             </h3>
 
             <p>
               Access contraceptive services,
-              counselling and family planning support
-              at participating community pharmacies.
+              counselling and family planning
+              support at participating community
+              pharmacies.
             </p>
 
             <p>
@@ -631,11 +848,9 @@ export default function Home() {
               initiation, repeat contraception and
               follow-up consultations.
             </p>
-
           </article>
 
           <article>
-
             <h3>
               💉 Immunisations
             </h3>
@@ -650,11 +865,9 @@ export default function Home() {
               immunisations, catch-up vaccinations
               and follow-up visits.
             </p>
-
           </article>
 
           <article>
-
             <h3>
               🛡️ HIV Prevention
             </h3>
@@ -666,23 +879,17 @@ export default function Home() {
             </p>
 
             <p className="urgent-note">
-
               <strong>Need HIV PEP?</strong>{" "}
 
               Seek urgent medical care following
               possible HIV exposure. PEP must be
               started as soon as possible and
-              within 72 hours.
-
-              Do not wait for an online appointment
-              confirmation.
-
+              within 72 hours. Do not wait for
+              an online appointment confirmation.
             </p>
-
           </article>
 
           <article>
-
             <h3>
               ❤️ HPV Screening
             </h3>
@@ -692,17 +899,12 @@ export default function Home() {
               HPV screening and cervical cancer
               prevention services.
             </p>
-
           </article>
-
         </section>
 
-        {/* ==================================
-            PATIENT ACCESS INFORMATION
-        ================================== */}
+        {/* PATIENT ACCESS INFORMATION */}
 
         <section className="notice">
-
           <h3>
             Healthcare access for everyone
           </h3>
@@ -721,19 +923,15 @@ export default function Home() {
 
           <small>
             Healthcare service availability,
-            eligibility, fees and medical aid coverage
-            are subject to pharmacy and scheme
-            verification.
+            eligibility, fees and medical aid
+            coverage are subject to pharmacy and
+            scheme verification.
           </small>
-
         </section>
 
-        {/* ==================================
-            PHARMACY NETWORK
-        ================================== */}
+        {/* PHARMACY NETWORK REGISTRATION */}
 
         <section className="notice">
-
           <h3>
             Are you a community pharmacy?
           </h3>
@@ -745,19 +943,19 @@ export default function Home() {
           </p>
 
           <small>
-            Pharmacy owner to email info@pharmacyappointments.co 
+            Pharmacy owners can email{" "}
+            <a
+              href="mailto:info@pharmacyappointments.co"
+            >
+              info@pharmacyappointments.co
+            </a>.
           </small>
-
         </section>
-
       </main>
 
-      {/* ==================================
-          FOOTER
-      ================================== */}
+      {/* FOOTER */}
 
       <footer>
-
         <strong>
           PharmacyAppointments
         </strong>
@@ -768,18 +966,170 @@ export default function Home() {
         </p>
 
         <small>
-  © 2025{" "}
-  PharmacyAppointments.
-  All rights reserved.
-</small>
-
+          © {new Date().getFullYear()}{" "}
+          PharmacyAppointments.
+          All rights reserved.
+        </small>
       </footer>
 
-      {/* ==================================
-          ADDITIONAL BOOKING STYLES
-      ================================== */}
+      {/* HOMEPAGE STYLES */}
 
       <style jsx>{`
+        header {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          flex-wrap: wrap;
+          gap: 12px;
+        }
+
+        .header-search {
+          color: #14675e;
+          font-size: 14px;
+          font-weight: 700;
+          text-decoration: none;
+          padding: 8px 0;
+        }
+
+        .home-search {
+          scroll-margin-top: 110px;
+        }
+
+        .home-search #pharmacy-query {
+          width: 100%;
+          max-width: none;
+          box-sizing: border-box;
+          font-size: 16px;
+          letter-spacing: normal;
+        }
+
+        .search-filters {
+          display: grid;
+          grid-template-columns: 1fr 2fr;
+          gap: 20px;
+          align-items: end;
+          margin: 20px 0;
+        }
+
+        .search-filters select {
+          display: block;
+          width: 100%;
+          box-sizing: border-box;
+          margin-top: 8px;
+          padding: 13px;
+          border: 1px solid #cbdcd7;
+          border-radius: 9px;
+          background: white;
+          color: #153a35;
+          font: inherit;
+        }
+
+        .online-filter {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          font-size: 14px;
+          line-height: 1.5;
+        }
+
+        .online-filter input {
+          width: 18px;
+          height: 18px;
+          margin: 0;
+          flex-shrink: 0;
+          accent-color: #14675e;
+        }
+
+        .search-actions {
+          display: grid;
+          grid-template-columns: 2fr 1fr;
+          gap: 12px;
+          margin-bottom: 12px;
+        }
+
+        .search-actions button {
+          width: 100%;
+          margin: 0;
+          box-sizing: border-box;
+          min-height: 48px;
+        }
+
+        .search-actions .location-button {
+          color: #14675e;
+          border: 1px solid #14675e;
+          background: white;
+        }
+
+        .search-actions button:disabled {
+          opacity: 0.6;
+          cursor: not-allowed;
+        }
+
+        .pharmacy-results-grid {
+          display: grid;
+          grid-template-columns:
+            repeat(
+              auto-fit,
+              minmax(min(100%, 340px), 1fr)
+            );
+          gap: 16px;
+          margin-top: 16px;
+        }
+
+        .pharmacy-result {
+          margin: 0;
+          border: 1px solid #dbe8e4;
+          border-radius: 14px;
+          background: white;
+          min-width: 0;
+        }
+
+        .result-heading {
+          display: flex;
+          align-items: flex-start;
+          justify-content: space-between;
+          gap: 10px;
+        }
+
+        .result-heading h3 {
+          overflow-wrap: anywhere;
+          margin: 0 0 10px;
+        }
+
+        .result-heading strong {
+          flex-shrink: 0;
+          color: #14675e;
+          font-size: 13px;
+        }
+
+        .booking-status {
+          display: inline-block;
+          background: #eef2ef;
+          color: #526663;
+          border-radius: 20px;
+          padding: 6px 10px;
+          font-size: 12px;
+        }
+
+        .booking-status.is-available {
+          background: #dcf4e8;
+          color: #17613c;
+        }
+
+        .result-services {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 8px;
+        }
+
+        .result-services span {
+          display: inline-block;
+          padding: 7px 10px;
+          background: #f0f7f4;
+          border: 1px solid #dbe8e4;
+          border-radius: 7px;
+          font-size: 12px;
+        }
 
         .booking-actions {
           margin-top: 22px;
@@ -790,14 +1140,13 @@ export default function Home() {
           width: 100%;
           box-sizing: border-box;
           background: #14675e;
-          color: #ffffff;
+          color: #fff;
           padding: 17px 20px;
           border-radius: 10px;
           text-align: center;
           text-decoration: none;
           font-size: 16px;
           font-weight: 700;
-          transition: background 0.2s ease;
         }
 
         .book-appointment:hover {
@@ -818,6 +1167,14 @@ export default function Home() {
           margin: 12px 0;
         }
 
+        .contact-actions {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 8px;
+          margin-top: 12px;
+        }
+
+        .contact-actions a,
         .check-appointment {
           display: block;
           border: 1px solid #14675e;
@@ -827,11 +1184,20 @@ export default function Home() {
           text-align: center;
           padding: 13px;
           border-radius: 9px;
-          margin-top: 12px;
           background: white;
         }
 
-        .check-appointment:hover {
+        .contact-actions a {
+          flex: 1 1 auto;
+          font-size: 13px;
+        }
+
+        .check-appointment {
+          margin-top: 12px;
+        }
+
+        .check-appointment:hover,
+        .contact-actions a:hover {
           background: #edf6f3;
         }
 
@@ -840,6 +1206,20 @@ export default function Home() {
           color: #607773;
           text-align: center;
           margin-top: 14px;
+        }
+
+        .result-pagination {
+          display: flex;
+          justify-content: center;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 12px;
+          margin: 20px 0;
+        }
+
+        .result-pagination button {
+          width: auto;
+          margin: 0;
         }
 
         .booking-steps {
@@ -851,7 +1231,7 @@ export default function Home() {
         }
 
         .booking-step {
-          background: #ffffff;
+          background: #fff;
           border: 1px solid #dbe8e4;
           border-radius: 14px;
           padding: 22px;
@@ -892,16 +1272,15 @@ export default function Home() {
         }
 
         @media (max-width: 900px) {
-
           .booking-steps {
             grid-template-columns:
               repeat(2, minmax(0, 1fr));
           }
-
         }
 
         @media (max-width: 600px) {
-
+          .search-filters,
+          .search-actions,
           .booking-steps {
             grid-template-columns: 1fr;
           }
@@ -911,10 +1290,11 @@ export default function Home() {
             font-size: 15px;
           }
 
+          .header-search {
+            font-size: 13px;
+          }
         }
-
       `}</style>
-
     </>
   );
 }
