@@ -1,3 +1,4 @@
+
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
@@ -26,7 +27,6 @@ type Pharmacy = {
   province?: string;
   postal_code?: string;
   phone?: string | null;
-  email?: string | null;
   latitude: number | null;
   longitude: number | null;
   services: string[];
@@ -64,12 +64,14 @@ type GoogleResponse = {
   results?: GoogleResult[];
 };
 
+// LOAD ALL LIVE PHARMACIES
+
 function getSupabase() {
   const url =
     process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
 
   const key =
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
+    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
 
   if (!url || !key) {
     throw new SearchError(
@@ -86,10 +88,7 @@ function getSupabase() {
     },
     global: {
       fetch: (input, init) =>
-        fetch(input, {
-          ...init,
-          cache: "no-store",
-        }),
+        fetch(input, { ...init, cache: "no-store" }),
     },
   });
 }
@@ -105,8 +104,6 @@ async function loadPharmacies(): Promise<Pharmacy[]> {
       .select(
         "id,name,address,suburb,city,province,postal_code,phone,latitude,longitude,services,active,services_verified"
       )
-      .eq("active", true)
-      .eq("services_verified", true)
       .order("id")
       .range(start, start + pageSize - 1);
 
@@ -124,7 +121,6 @@ async function loadPharmacies(): Promise<Pharmacy[]> {
     }
 
     const rows = (data || []) as Pharmacy[];
-
     pharmacies.push(...rows);
 
     if (rows.length < pageSize) break;
@@ -133,13 +129,12 @@ async function loadPharmacies(): Promise<Pharmacy[]> {
   return pharmacies;
 }
 
+// ERROR HANDLING
+
 class SearchError extends Error {
   public statusCode: number;
 
-  constructor(
-    message: string,
-    statusCode: number
-  ) {
+  constructor(message: string, statusCode: number) {
     super(message);
     this.name = "SearchError";
     this.statusCode = statusCode;
@@ -171,6 +166,8 @@ function errorResponse(
   );
 }
 
+// GPS VALIDATION
+
 function validCoordinates(
   latitude: unknown,
   longitude: unknown
@@ -188,7 +185,10 @@ function validCoordinates(
   );
 }
 
-function isSearchable(
+// ONLINE BOOKING ELIGIBILITY
+// This does not restrict directory searches.
+
+function isBookingEligible(
   pharmacy: Pharmacy
 ): pharmacy is SearchablePharmacy {
   return (
@@ -213,6 +213,8 @@ function isSearchable(
   );
 }
 
+// CALCULATE DISTANCE BETWEEN GPS POSITIONS
+
 function toRadians(degrees: number): number {
   return (degrees * Math.PI) / 180;
 }
@@ -235,13 +237,13 @@ function calculateDistance(
   const c =
     2 *
     Math.asin(
-      Math.sqrt(
-        Math.max(0, Math.min(1, a))
-      )
+      Math.sqrt(Math.max(0, Math.min(1, a)))
     );
 
   return EARTH_RADIUS_KM * c;
 }
+
+// POSTAL CODE GEOLOCATION
 
 async function geocodePostalCode(
   postal: string
@@ -272,14 +274,11 @@ async function geocodePostalCode(
   let data: GoogleResponse;
 
   try {
-    const response = await fetch(
-      url.toString(),
-      {
-        method: "GET",
-        cache: "no-store",
-        signal: AbortSignal.timeout(10000),
-      }
-    );
+    const response = await fetch(url.toString(), {
+      method: "GET",
+      cache: "no-store",
+      signal: AbortSignal.timeout(10000),
+    });
 
     if (!response.ok) {
       throw new SearchError(
@@ -360,7 +359,8 @@ async function geocodePostalCode(
         component.types.includes("postal_code")
     );
 
-    const location = result.geometry?.location;
+    const location =
+      result.geometry?.location;
 
     if (
       !result.partial_match &&
@@ -405,6 +405,8 @@ async function geocodePostalCode(
   return firstLocation;
 }
 
+// ONLINE BOOKING STATUS
+
 type BookingState =
   | "available"
   | "unavailable"
@@ -421,11 +423,8 @@ function privacyReady(): boolean {
   ];
 
   if (
-    process.env.PA_PRIVACY_NOTICE_APPROVED !==
-      "true" ||
-    required.some(
-      (k) => !process.env[k]?.trim()
-    )
+    process.env.PA_PRIVACY_NOTICE_APPROVED !== "true" ||
+    required.some(k => !process.env[k]?.trim())
   ) {
     return false;
   }
@@ -445,16 +444,12 @@ function privacyReady(): boolean {
   }
 }
 
-// Preserve existing booking activation conditions.
-
 async function bookingStates(
   ids: string[]
 ): Promise<Map<string, BookingState>> {
   const states = new Map<string, BookingState>();
 
-  ids.forEach((id) =>
-    states.set(id, "unavailable")
-  );
+  ids.forEach(id => states.set(id, "unavailable"));
 
   if (
     process.env.PA_BOOKING_MODE?.trim() !== "live" ||
@@ -465,18 +460,13 @@ async function bookingStates(
   }
 
   const approved = new Set(
-    (
-      process.env.PA_PRODUCTION_LIVE_PHARMACIES ||
-      ""
-    )
+    (process.env.PA_PRODUCTION_LIVE_PHARMACIES || "")
       .split(",")
-      .map((id) => id.trim())
+      .map(id => id.trim())
       .filter(Boolean)
   );
 
-  const eligible = ids.filter(
-    (id) => approved.has(id)
-  );
+  const eligible = ids.filter(id => approved.has(id));
 
   if (!eligible.length) return states;
 
@@ -496,30 +486,21 @@ async function bookingStates(
     },
     global: {
       fetch: (input, init) =>
-        fetch(input, {
-          ...init,
-          cache: "no-store",
-        }),
+        fetch(input, { ...init, cache: "no-store" }),
     },
   });
 
-  for (
-    let i = 0;
-    i < eligible.length;
-    i += 100
-  ) {
+  for (let i = 0; i < eligible.length; i += 100) {
     const batch = eligible.slice(i, i + 100);
 
     const { data, error } = await db
       .from("pa_booking_settings")
-      .select(
-        "pharmacy_id,booking_enabled,email_verified"
-      )
+      .select("pharmacy_id,booking_enabled,email_verified")
       .in("pharmacy_id", batch);
 
     if (error) {
-      batch.forEach((id) =>
-        states.set(id, "unknown")
+      batch.forEach(
+        id => states.set(id, "unknown")
       );
 
       continue;
@@ -549,9 +530,9 @@ const normalize = (s: unknown) =>
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
-export async function POST(
-  request: NextRequest
-) {
+// PHARMACY DIRECTORY SEARCH
+
+export async function POST(request: NextRequest) {
   try {
     let input: Record<string, unknown>;
 
@@ -616,8 +597,7 @@ export async function POST(
         ? 1
         : input.page;
 
-    const onlineOnly =
-      input.online_only === true;
+    const onlineOnly = input.online_only === true;
 
     if (
       q.length > 120 ||
@@ -653,18 +633,6 @@ export async function POST(
       );
     }
 
-    if (
-      !q &&
-      !hasCoordinates &&
-      service === "all" &&
-      !onlineOnly
-    ) {
-      return errorResponse(
-        "Enter a pharmacy name, location or select a service.",
-        400
-      );
-    }
-
     if (hasCoordinates && q) {
       return errorResponse(
         "Choose location or text search.",
@@ -695,9 +663,13 @@ export async function POST(
       }
     }
 
-    const source = (
-      await loadPharmacies()
-    ).filter(isSearchable);
+    // ALL SUPABASE FACILITIES ARE SEARCHABLE.
+
+    const source = (await loadPharmacies()).filter(
+      p =>
+        typeof p.name === "string" &&
+        p.name.trim().length > 0
+    );
 
     const words = normalize(q)
       .split(" ")
@@ -705,18 +677,19 @@ export async function POST(
 
     const matches = source
       .filter(
-        (p) =>
+        p =>
           service === "all" ||
-          p.services.includes(service)
+          (
+            Array.isArray(p.services) &&
+            p.services.includes(service)
+          )
       )
-      .filter((p) => {
+      .filter(p => {
         if (location || !q) return true;
 
         if (postal) {
           return (
-            String(
-              p.postal_code ?? ""
-            ).trim() === q
+            String(p.postal_code ?? "").trim() === q
           );
         }
 
@@ -731,75 +704,124 @@ export async function POST(
           ].join(" ")
         );
 
-        return words.every((word) =>
-          haystack.includes(word)
+        return words.every(
+          word => haystack.includes(word)
         );
       })
-      .map((p) => ({
-        id: p.id,
-        name: p.name,
-        address: p.address,
-        suburb: p.suburb || "",
-        city: p.city || "",
-        province: p.province || "",
-        postal_code: p.postal_code || "",
-        phone: p.phone || null,
-        latitude: p.latitude,
-        longitude: p.longitude,
+      .map(p => {
+        const hasGPS = validCoordinates(
+          p.latitude,
+          p.longitude
+        );
 
-        services: p.services.filter(
-          (s) =>
-            s !== "all" &&
-            VALID_SERVICES.includes(s)
-        ),
+        const phone =
+          typeof p.phone === "string"
+            ? p.phone.trim()
+            : "";
 
-        distance_km: location
-          ? calculateDistance(
-              location.lat,
-              location.lng,
-              p.latitude,
-              p.longitude
-            )
-          : null,
+        const digits = phone.replace(/[^0-9]/g, "");
 
-        rank:
-          q &&
-          normalize(p.name) === normalize(q)
-            ? 0
-            : q &&
-              normalize(p.name).startsWith(
-                normalize(q)
+        const landline =
+          /^(?:0[1-5][0-9]{8}|27[1-5][0-9]{8})$/.test(
+            digits
+          );
+
+        const publicPhone =
+          phone &&
+          (p.services_verified === true || landline)
+            ? phone
+            : null;
+
+        return {
+          id: p.id,
+          name: p.name,
+          address: p.address || "",
+          suburb: p.suburb || "",
+          city: p.city || "",
+          province: p.province || "",
+          postal_code: p.postal_code || "",
+          phone: publicPhone,
+
+          latitude: hasGPS ? p.latitude : null,
+          longitude: hasGPS ? p.longitude : null,
+
+          services: Array.isArray(p.services)
+            ? p.services.filter(
+                s =>
+                  s !== "all" &&
+                  VALID_SERVICES.includes(s)
               )
-            ? 1
-            : 2,
-      }))
+            : [],
+
+          services_verified:
+            p.services_verified === true,
+
+          active: p.active === true,
+
+          booking_eligible: isBookingEligible(p),
+
+          distance_km:
+            location && hasGPS
+              ? calculateDistance(
+                  location.lat,
+                  location.lng,
+                  p.latitude!,
+                  p.longitude!
+                )
+              : null,
+
+          rank:
+            q && normalize(p.name) === normalize(q)
+              ? 0
+              : q &&
+                normalize(p.name).startsWith(
+                  normalize(q)
+                )
+              ? 1
+              : 2,
+        };
+      })
       .filter(
-        (p) =>
-          p.distance_km === null ||
-          p.distance_km <= radius
+        p =>
+          !location ||
+          (
+            p.distance_km !== null &&
+            p.distance_km <= radius
+          )
       )
       .sort(
         (a, b) =>
-          (a.distance_km !== null &&
-          b.distance_km !== null
-            ? a.distance_km - b.distance_km
-            : a.rank - b.rank) ||
+          (
+            a.distance_km !== null &&
+            b.distance_km !== null
+              ? a.distance_km - b.distance_km
+              : a.rank - b.rank
+          ) ||
           a.name.localeCompare(b.name) ||
-          String(a.id).localeCompare(
-            String(b.id)
-          )
+          String(a.id).localeCompare(String(b.id))
       );
+
+    if (location) {
+      warning = [
+        warning,
+        "Distances use the supplied coordinates and are straight-line estimates. Listings without usable coordinates are not included; confirm the address before travelling.",
+      ]
+        .filter(Boolean)
+        .join(" ");
+    }
 
     const checked = onlineOnly
       ? await bookingStates(
-          matches.map((p) => p.id)
+          matches
+            .filter(p => p.booking_eligible)
+            .map(p => p.id)
         )
       : null;
 
     if (
       checked &&
       [...checked.values()].some(
-        (state) => state === "unknown"
+        state => state === "unknown"
       )
     ) {
       warning = [
@@ -812,8 +834,7 @@ export async function POST(
 
     const filtered = checked
       ? matches.filter(
-          (p) =>
-            checked.get(p.id) === "available"
+          p => checked.get(p.id) === "available"
         )
       : matches;
 
@@ -824,23 +845,24 @@ export async function POST(
 
     const states =
       checked ||
-      (await bookingStates(
-        pageItems.map((p) => p.id)
-      ));
+      await bookingStates(
+        pageItems
+          .filter(p => p.booking_eligible)
+          .map(p => p.id)
+      );
 
     const pharmacies = pageItems.map(
-      ({ rank, ...p }) => ({
+      ({ rank, booking_eligible, ...p }) => ({
         ...p,
 
         distance_km:
           p.distance_km === null
             ? null
-            : Number(
-                p.distance_km.toFixed(2)
-              ),
+            : Number(p.distance_km.toFixed(2)),
 
-        booking_status:
-          states.get(p.id) || "unknown",
+        booking_status: booking_eligible
+          ? states.get(p.id) || "unknown"
+          : "unavailable",
       })
     );
 
