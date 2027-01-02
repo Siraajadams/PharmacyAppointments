@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useRef, useState } from "react";
@@ -5,8 +6,7 @@ import type { FormEvent } from "react";
 
 const SERVICES: Record<string, string> = {
   all: "All healthcare services",
-  family_planning:
-    "Family planning & contraception",
+  family_planning: "Family planning & contraception",
   immunisations: "Immunisations",
   hiv_prep_pep: "HIV PrEP & PEP",
   hpv_screening: "HPV screening",
@@ -22,13 +22,12 @@ type Pharmacy = {
   postal_code: string;
   phone: string | null;
   services: string[];
-  latitude: number;
-  longitude: number;
+  latitude: number | null;
+  longitude: number | null;
+  services_verified?: boolean;
+  active?: boolean;
   distance_km: number | null;
-  booking_status:
-    | "available"
-    | "unavailable"
-    | "unknown";
+  booking_status: "available" | "unavailable" | "unknown";
 };
 
 type Search = {
@@ -54,16 +53,9 @@ export default function FindPharmacyPage() {
   const [q, setQ] = useState("");
   const [service, setService] = useState("all");
   const [radius, setRadius] = useState(10);
-
-  const [onlineOnly, setOnlineOnly] =
-    useState(false);
-
-  const [loading, setLoading] =
-    useState(false);
-
-  const [locating, setLocating] =
-    useState(false);
-
+  const [onlineOnly, setOnlineOnly] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [locating, setLocating] = useState(false);
   const [error, setError] = useState("");
 
   const [results, setResults] =
@@ -77,20 +69,12 @@ export default function FindPharmacyPage() {
 
   const generation = useRef(0);
 
-  // ==========================================
-  // SEARCH LIVE PHARMACY DATABASE
-  // ==========================================
-
-  async function search(
-    filters: Search,
-    page = 1
-  ) {
+  async function search(filters: Search, page = 1) {
     const id = ++generation.current;
 
     controller.current?.abort();
 
     const abort = new AbortController();
-
     controller.current = abort;
 
     setLocating(false);
@@ -124,8 +108,7 @@ export default function FindPharmacyPage() {
         !Array.isArray(data.pharmacies)
       ) {
         throw new Error(
-          data.error ||
-          "Unable to search pharmacies."
+          data.error || "Unable to search pharmacies."
         );
       }
 
@@ -150,9 +133,7 @@ export default function FindPharmacyPage() {
     }
   }
 
-  function submit(
-    event: FormEvent<HTMLFormElement>
-  ) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
     void search({
@@ -162,10 +143,6 @@ export default function FindPharmacyPage() {
       online_only: onlineOnly,
     });
   }
-
-  // ==========================================
-  // FIND PHARMACIES NEAR ME
-  // ==========================================
 
   function nearMe() {
     const id = ++generation.current;
@@ -187,7 +164,7 @@ export default function FindPharmacyPage() {
     setLocating(true);
 
     navigator.geolocation.getCurrentPosition(
-      (position) => {
+      position => {
         if (id !== generation.current) return;
 
         setQ("");
@@ -201,7 +178,6 @@ export default function FindPharmacyPage() {
           longitude: position.coords.longitude,
         });
       },
-
       () => {
         if (id !== generation.current) return;
 
@@ -211,7 +187,6 @@ export default function FindPharmacyPage() {
           "Location access was unavailable. Enter your suburb or postal code instead."
         );
       },
-
       {
         enableHighAccuracy: false,
         timeout: 12000,
@@ -221,9 +196,7 @@ export default function FindPharmacyPage() {
   }
 
   const pages = results
-    ? Math.ceil(
-        results.total / results.page_size
-      )
+    ? Math.ceil(results.total / results.page_size)
     : 0;
 
   return (
@@ -245,8 +218,8 @@ export default function FindPharmacyPage() {
           <h1>Find a pharmacy</h1>
 
           <p>
-            Find a participating pharmacy by
-            name, suburb, town or postal code.
+            Find a pharmacy or healthcare facility by name,
+            suburb, town or postal code.
           </p>
 
           <form
@@ -259,9 +232,7 @@ export default function FindPharmacyPage() {
               <input
                 type="search"
                 value={q}
-                onChange={(e) =>
-                  setQ(e.target.value)
-                }
+                onChange={e => setQ(e.target.value)}
                 maxLength={120}
                 placeholder="e.g. Claremont or Palmyra Pharmacy"
               />
@@ -273,16 +244,11 @@ export default function FindPharmacyPage() {
 
                 <select
                   value={service}
-                  onChange={(e) =>
-                    setService(e.target.value)
-                  }
+                  onChange={e => setService(e.target.value)}
                 >
                   {Object.entries(SERVICES).map(
                     ([value, name]) => (
-                      <option
-                        key={value}
-                        value={value}
-                      >
+                      <option key={value} value={value}>
                         {name}
                       </option>
                     )
@@ -295,27 +261,21 @@ export default function FindPharmacyPage() {
 
                 <select
                   value={radius}
-                  onChange={(e) =>
-                    setRadius(
-                      Number(e.target.value)
-                    )
+                  onChange={e =>
+                    setRadius(Number(e.target.value))
                   }
                 >
-                  {[5, 10, 25, 50].map(
-                    (km) => (
-                      <option
-                        key={km}
-                        value={km}
-                      >
-                        {km} km
-                      </option>
-                    )
-                  )}
+                  {[5, 10, 25, 50].map(km => (
+                    <option key={km} value={km}>
+                      {km} km
+                    </option>
+                  ))}
                 </select>
               </label>
             </div>
 
             <p className="pa-note">
+              Leave the search blank to browse the directory.
               Radius applies to postal-code and
               device-location searches only.
             </p>
@@ -324,7 +284,7 @@ export default function FindPharmacyPage() {
               <input
                 type="checkbox"
                 checked={onlineOnly}
-                onChange={(e) =>
+                onChange={e =>
                   setOnlineOnly(e.target.checked)
                 }
               />
@@ -364,18 +324,13 @@ export default function FindPharmacyPage() {
         aria-busy={loading}
       >
         {error && (
-          <p
-            className="pa-error"
-            role="alert"
-          >
+          <p className="pa-error" role="alert">
             {error}
           </p>
         )}
 
         {loading && (
-          <p>
-            Searching the live pharmacy directory…
-          </p>
+          <p>Searching the live pharmacy directory…</p>
         )}
 
         {results && (
@@ -384,8 +339,7 @@ export default function FindPharmacyPage() {
               {results.total}{" "}
               {results.total === 1
                 ? "pharmacy"
-                : "pharmacies"}{" "}
-              found
+                : "pharmacies"} found
             </h2>
 
             {results.radius_km !== null && (
@@ -403,21 +357,20 @@ export default function FindPharmacyPage() {
 
             {results.attribution && (
               <p className="pa-note">
-                Postal-code location:{" "}
-                {results.attribution}
+                Postal-code location: {results.attribution}
               </p>
             )}
 
             {!results.total && (
               <div className="pa-notice">
                 No matching pharmacies found.
-                Try another location, a larger
-                radius or a different service.
+                Try another location, a larger radius
+                or a different service.
               </div>
             )}
 
             <div className="pa-grid">
-              {results.pharmacies.map((p) => (
+              {results.pharmacies.map(p => (
                 <article
                   key={p.id}
                   className="pa-card"
@@ -442,13 +395,19 @@ export default function FindPharmacyPage() {
                     {p.booking_status === "available"
                       ? "Online appointment requests"
                       : p.booking_status === "unknown"
-                      ? "Check booking availability"
-                      : "Contact pharmacy directly"}
+                      ? "Booking availability could not be confirmed"
+                      : "Online booking not available"}
                   </div>
 
                   <p className="pa-address">
-                    {p.address}
+                    {p.address || "Address not yet confirmed"}
                   </p>
+
+                  {p.latitude === null && (
+                    <p className="pa-note">
+                      GPS location not yet available.
+                    </p>
+                  )}
 
                   <p className="pa-location">
                     {[
@@ -461,8 +420,23 @@ export default function FindPharmacyPage() {
                       .join(", ")}
                   </p>
 
+                  {p.services.length === 0 && (
+                    <p className="pa-note">
+                      No healthcare services listed
+                      for this facility.
+                    </p>
+                  )}
+
+                  {p.services.length > 0 &&
+                    !p.services_verified && (
+                      <p className="pa-note">
+                        Contact the facility to confirm
+                        service availability.
+                      </p>
+                    )}
+
                   <div className="pa-tags">
-                    {p.services.map((s) => (
+                    {p.services.map(s => (
                       <span key={s}>
                         {SERVICES[s] || s}
                       </span>
@@ -470,8 +444,7 @@ export default function FindPharmacyPage() {
                   </div>
 
                   <div className="pa-links">
-                    {p.booking_status !==
-                      "unavailable" && (
+                    {p.booking_status === "available" && (
                       <a
                         className="pa-primary"
                         href={
@@ -479,46 +452,39 @@ export default function FindPharmacyPage() {
                           encodeURIComponent(p.id)
                         }
                       >
-                        {p.booking_status ===
-                        "available"
-                          ? "Request appointment"
-                          : "Check appointments"}
+                        Request appointment
                       </a>
                     )}
 
                     {p.phone &&
-                      /^[+0-9 ()-]{7,30}$/.test(
-                        p.phone
-                      ) && (
+                      /^[+0-9 ()-]{7,30}$/.test(p.phone) && (
                         <a
                           className="pa-secondary pa-link"
                           href={
                             "tel:" +
-                            p.phone.replace(
-                              /[^+0-9]/g,
-                              ""
-                            )
+                            p.phone.replace(/[^+0-9]/g, "")
                           }
                         >
                           Call pharmacy
                         </a>
                       )}
 
-                    <a
-                      className="pa-secondary pa-link"
-                      href={
-                        "https://www.google.com/maps/search/?api=1&query=" +
-                        encodeURIComponent(
-                          p.latitude +
-                            "," +
-                            p.longitude
-                        )
-                      }
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      Directions
-                    </a>
+                    {p.latitude !== null &&
+                      p.longitude !== null && (
+                        <a
+                          className="pa-secondary pa-link"
+                          href={
+                            "https://www.google.com/maps/search/?api=1&query=" +
+                            encodeURIComponent(
+                              p.latitude + "," + p.longitude
+                            )
+                          }
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Map (confirm location)
+                        </a>
+                      )}
                   </div>
                 </article>
               ))}
@@ -548,9 +514,7 @@ export default function FindPharmacyPage() {
 
                 <button
                   className="pa-secondary"
-                  disabled={
-                    results.page >= pages
-                  }
+                  disabled={results.page >= pages}
                   onClick={() =>
                     void search(
                       submitted,
@@ -567,325 +531,307 @@ export default function FindPharmacyPage() {
 
         {!results && !loading && !error && (
           <p className="pa-note">
-            Search to view participating
-            pharmacies and their verified
-            services.
+            Search to view the pharmacy directory
+            and listed services.
           </p>
         )}
       </section>
 
       <style jsx global>{`
         .pa-directory {
-          color: #153a35;
-          background: #f8faf9;
-          min-height: 100vh;
-          font-family: Arial, sans-serif;
+          color:#153a35;
+          background:#f8faf9;
+          min-height:100vh;
+          font-family:Arial,sans-serif;
         }
 
         .pa-directory * {
-          box-sizing: border-box;
+          box-sizing:border-box;
         }
 
         .pa-directory a {
-          color: #075e59;
+          color:#075e59;
         }
 
         .pa-directory .pa-top {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 16px;
-          padding: 20px
-            max(22px, calc((100vw - 1120px) / 2));
-          background: white;
-          border-bottom: 1px solid #dbe8e3;
+          display:flex;
+          align-items:center;
+          justify-content:space-between;
+          gap:16px;
+          padding:20px max(22px,calc((100vw - 1120px)/2));
+          background:white;
+          border-bottom:1px solid #dbe8e3;
         }
 
         .pa-directory .pa-brand {
-          font-size: 20px;
-          font-weight: 800;
-          text-decoration: none;
-          color: #075e59;
+          font-size:20px;
+          font-weight:800;
+          text-decoration:none;
+          color:#075e59;
         }
 
         .pa-directory .pa-wrap {
-          max-width: 1120px;
-          margin: 0 auto;
-          padding: 24px;
+          max-width:1120px;
+          margin:0 auto;
+          padding:24px;
         }
 
         .pa-directory .pa-intro {
-          background: #e7f3ef;
-          padding: 30px 0 32px;
+          background:#e7f3ef;
+          padding:30px 0 32px;
         }
 
         .pa-directory .pa-country {
-          font-size: 13px;
-          font-weight: 600;
-          color: #49655e;
-          margin: 0 0 12px;
+          font-size:13px;
+          font-weight:600;
+          color:#49655e;
+          margin:0 0 12px;
         }
 
         .pa-directory h1 {
-          font-size: clamp(34px, 5vw, 54px);
-          line-height: 1.08;
-          letter-spacing: -1.4px;
-          margin: 0 0 12px;
-          color: #113d36;
+          font-size:clamp(34px,5vw,54px);
+          line-height:1.08;
+          letter-spacing:-1.4px;
+          margin:0 0 12px;
+          color:#113d36;
         }
 
         .pa-directory h2 {
-          font-size: 24px;
-          color: #143f37;
-          margin: 0 0 12px;
+          font-size:24px;
+          color:#143f37;
+          margin:0 0 12px;
         }
 
         .pa-directory h3 {
-          font-size: 19px;
-          line-height: 1.35;
-          margin: 0;
-          overflow-wrap: anywhere;
+          font-size:19px;
+          line-height:1.35;
+          margin:0;
+          overflow-wrap:anywhere;
         }
 
         .pa-directory p {
-          line-height: 1.55;
-          margin: 10px 0;
+          line-height:1.55;
+          margin:10px 0;
         }
 
         .pa-directory .pa-form {
-          background: white;
-          border: 1px solid #cddfd7;
-          border-radius: 18px;
-          padding: 24px;
-          margin-top: 22px;
-          box-shadow: 0 6px 18px #174e3410;
+          background:white;
+          border:1px solid #cddfd7;
+          border-radius:18px;
+          padding:24px;
+          margin-top:22px;
+          box-shadow:0 6px 18px #174e3410;
         }
 
         .pa-directory label {
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
-          font-size: 14px;
-          font-weight: 600;
+          display:flex;
+          flex-direction:column;
+          gap:8px;
+          font-size:14px;
+          font-weight:600;
         }
 
         .pa-directory input,
         .pa-directory select {
-          width: 100%;
-          font: inherit;
-          color: #153a35;
-          background: white;
-          border: 1px solid #afc4ba;
-          border-radius: 8px;
-          padding: 12px;
-          min-height: 46px;
+          width:100%;
+          font:inherit;
+          color:#153a35;
+          background:white;
+          border:1px solid #afc4ba;
+          border-radius:8px;
+          padding:12px;
+          min-height:46px;
         }
 
         .pa-directory input:focus,
         .pa-directory select:focus,
         .pa-directory button:focus-visible,
         .pa-directory a:focus-visible {
-          outline: 3px solid #5abf9b;
-          outline-offset: 2px;
+          outline:3px solid #5abf9b;
+          outline-offset:2px;
         }
 
         .pa-directory .pa-filters {
-          display: grid;
-          grid-template-columns: 2fr 1fr;
-          gap: 12px;
-          margin-top: 16px;
+          display:grid;
+          grid-template-columns:2fr 1fr;
+          gap:12px;
+          margin-top:16px;
         }
 
         .pa-directory .pa-check {
-          display: flex;
-          flex-direction: row;
-          align-items: center;
-          margin: 16px 0;
-          font-weight: 500;
+          display:flex;
+          flex-direction:row;
+          align-items:center;
+          margin:16px 0;
+          font-weight:500;
         }
 
         .pa-directory .pa-check input {
-          width: 18px;
-          min-height: 18px;
-          padding: 0;
-          accent-color: #075e59;
-          flex-shrink: 0;
+          width:18px;
+          min-height:18px;
+          padding:0;
+          accent-color:#075e59;
+          flex-shrink:0;
         }
 
         .pa-directory .pa-actions,
         .pa-directory .pa-links,
         .pa-directory .pa-pagination {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 10px;
-          align-items: center;
+          display:flex;
+          flex-wrap:wrap;
+          gap:10px;
+          align-items:center;
         }
 
         .pa-directory button,
         .pa-directory .pa-primary,
         .pa-directory .pa-link {
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          padding: 12px 16px;
-          border-radius: 8px;
-          font-weight: 650;
-          font-size: 14px;
-          text-decoration: none;
-          cursor: pointer;
-          border: 1px solid #075e59;
-          background: #075e59;
-          color: white;
-          min-height: 44px;
+          display:inline-flex;
+          align-items:center;
+          justify-content:center;
+          padding:12px 16px;
+          border-radius:8px;
+          font-weight:650;
+          font-size:14px;
+          text-decoration:none;
+          cursor:pointer;
+          border:1px solid #075e59;
+          background:#075e59;
+          color:white;
+          min-height:44px;
         }
 
         .pa-directory button:disabled {
-          opacity: 0.55;
-          cursor: not-allowed;
+          opacity:.55;
+          cursor:not-allowed;
         }
 
         .pa-directory .pa-secondary {
-          background: white;
-          border: 1px solid #b6cdc4;
-          color: #075e59;
+          background:white;
+          border:1px solid #b6cdc4;
+          color:#075e59;
         }
 
         .pa-directory .pa-note {
-          font-size: 13px;
-          color: #506b61;
+          font-size:13px;
+          color:#506b61;
         }
 
         .pa-directory .pa-results {
-          padding-top: 32px;
-          padding-bottom: 48px;
+          padding-top:32px;
+          padding-bottom:48px;
         }
 
         .pa-directory .pa-grid {
-          display: grid;
+          display:grid;
           grid-template-columns:
-            repeat(
-              auto-fit,
-              minmax(min(100%, 310px), 1fr)
-            );
-          gap: 16px;
-          margin-top: 18px;
+            repeat(auto-fit,minmax(min(100%,310px),1fr));
+          gap:16px;
+          margin-top:18px;
         }
 
         .pa-directory .pa-card {
-          display: flex;
-          flex-direction: column;
-          gap: 10px;
-          background: white;
-          border: 1px solid #d5e3dc;
-          border-radius: 14px;
-          padding: 20px;
-          box-shadow: 0 3px 12px #153a3509;
+          display:flex;
+          flex-direction:column;
+          gap:10px;
+          background:white;
+          border:1px solid #d5e3dc;
+          border-radius:14px;
+          padding:20px;
+          box-shadow:0 3px 12px #153a3509;
         }
 
         .pa-directory .pa-card-title {
-          display: flex;
-          align-items: flex-start;
-          justify-content: space-between;
-          gap: 12px;
+          display:flex;
+          align-items:flex-start;
+          justify-content:space-between;
+          gap:12px;
         }
 
         .pa-directory .pa-distance {
-          white-space: nowrap;
-          color: #075e59;
-          font-weight: 700;
-          font-size: 13px;
+          white-space:nowrap;
+          color:#075e59;
+          font-weight:700;
+          font-size:13px;
         }
 
         .pa-directory .pa-address {
-          margin: 2px 0 0;
-          color: #31524a;
+          margin:2px 0 0;
+          color:#31524a;
         }
 
         .pa-directory .pa-location {
-          margin: 0;
-          font-size: 13px;
-          color: #61776f;
+          margin:0;
+          font-size:13px;
+          color:#61776f;
         }
 
         .pa-directory .pa-status {
-          align-self: flex-start;
-          font-size: 12px;
-          background: #eef2ef;
-          color: #4b6157;
-          padding: 5px 9px;
-          border-radius: 20px;
+          align-self:flex-start;
+          font-size:12px;
+          background:#eef2ef;
+          color:#4b6157;
+          padding:5px 9px;
+          border-radius:20px;
         }
 
         .pa-directory .pa-status.available {
-          background: #d9f2e6;
-          color: #145c3a;
+          background:#d9f2e6;
+          color:#145c3a;
         }
 
         .pa-directory .pa-tags {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 6px;
-          margin: 4px 0;
+          display:flex;
+          flex-wrap:wrap;
+          gap:6px;
+          margin:4px 0;
         }
 
         .pa-directory .pa-tags span {
-          background: #f1f6f4;
-          border: 1px solid #dbe8e2;
-          color: #36574d;
-          font-size: 12px;
-          border-radius: 6px;
-          padding: 5px 8px;
+          background:#f1f6f4;
+          border:1px solid #dbe8e2;
+          color:#36574d;
+          font-size:12px;
+          border-radius:6px;
+          padding:5px 8px;
         }
 
         .pa-directory .pa-links {
-          margin-top: auto;
-          padding-top: 12px;
+          margin-top:auto;
+          padding-top:12px;
         }
 
         .pa-directory .pa-error,
         .pa-directory .pa-notice {
-          padding: 14px;
-          border-radius: 8px;
-          border: 1px solid #ead6ad;
-          background: #fff8e8;
-          color: #704b12;
+          padding:14px;
+          border-radius:8px;
+          border:1px solid #ead6ad;
+          background:#fff8e8;
+          color:#704b12;
         }
 
         .pa-directory .pa-error {
-          background: #fff1f0;
-          color: #a3312d;
-          border-color: #f1c5c1;
+          background:#fff1f0;
+          color:#a3312d;
+          border-color:#f1c5c1;
         }
 
         .pa-directory .pa-pagination {
-          justify-content: center;
-          margin-top: 26px;
+          justify-content:center;
+          margin-top:26px;
         }
 
-        @media (max-width: 600px) {
-          .pa-directory .pa-wrap {
-            padding: 18px;
-          }
-
-          .pa-directory .pa-form {
-            padding: 16px;
-          }
-
+        @media(max-width:600px) {
+          .pa-directory .pa-wrap {padding:18px;}
+          .pa-directory .pa-form {padding:16px;}
           .pa-directory .pa-filters {
-            grid-template-columns: 1fr;
+            grid-template-columns:1fr;
           }
-
-          .pa-directory .pa-actions > button {
-            flex: 1 1 100%;
+          .pa-directory .pa-actions>button {
+            flex:1 1 100%;
           }
-
-          .pa-directory .pa-top {
-            padding: 16px;
-          }
-
-          .pa-directory .pa-brand {
-            font-size: 17px;
-          }
+          .pa-directory .pa-top {padding:16px;}
+          .pa-directory .pa-brand {font-size:17px;}
         }
       `}</style>
     </main>
